@@ -6,11 +6,14 @@ import { useTabsStore } from "@/features/tabs/store";
 import type { Tab } from "@/features/tabs/types";
 import { initTabsPersistence } from "@/features/tabs/persistence";
 import { SideHead } from "@/app/SideHead";
-import { ActivityRail } from "@/app/ActivityRail";
+import "@/app/activities/core";
+import { ActivityLayer, ActivityRail } from "@/app/activities/ActivityZone";
+import type { ActivityContext } from "@/app/activities/registry";
+import { PANEL_WIDTH, SidePanel } from "@/app/activities/SidePanel";
+import { useOpenPanel } from "@/app/activities/sides";
+import { CollapsedHead } from "@/app/SideHead";
 import { StatusBar } from "@/app/StatusBar";
 import { TabBar } from "@/features/tabs/TabBar";
-import { WorkspacesPanel } from "@/features/workspaces/WorkspacesPanel";
-import { ExplorerPanel } from "@/features/explorer/ExplorerPanel";
 import { SettingsModal } from "@/features/settings/SettingsModal";
 import { AccountsModal } from "@/features/accounts/AccountsModal";
 import { RouteModal } from "@/app/RouteModal";
@@ -84,7 +87,7 @@ export function AppShell() {
   const asModal = MODAL_ROUTES.some((p) => location.pathname.startsWith(p));
   const [isMaximized, setIsMaximized] = useState(false);
   const activeTabId = useTabsStore((s) => s.activeTabId);
-  const workspacesCollapsed = useUiStore((s) => s.workspacesCollapsed);
+  const leftCollapsed = useOpenPanel("left") === null;
   const settingsOpen = useUiStore((s) => s.settingsOpen);
   const setSettingsOpen = useUiStore((s) => s.setSettingsOpen);
   const accountsOpen = useUiStore((s) => s.accountsOpen);
@@ -112,8 +115,11 @@ export function AppShell() {
   // El encabezado del lateral mide exactamente lo mismo que el riel más el panel, para
   // que la división vertical sea una sola línea de arriba a abajo.
   const RAIL_W = 48;
-  const PANEL_W = 272;
-  const sideWidth = RAIL_W + (workspacesCollapsed ? 0 : PANEL_W);
+  const sideWidth = RAIL_W + (leftCollapsed ? 0 : PANEL_WIDTH.left);
+  const activityCtx = useMemo<ActivityContext>(
+    () => ({ groups, cwd: activeTab?.cwd ?? null, repo: activeRepo }),
+    [groups, activeTab?.cwd, activeRepo]
+  );
 
   useGlobalShortcuts();
   // La flota se escucha desde acá y no desde su pantalla: un agente que pide permiso con
@@ -245,23 +251,15 @@ export function AppShell() {
           la derecha de la barra de título se mudó al riel y a la barra de abajo. */}
       <div className="cc-clip flex shrink-0 min-w-0">
         <SideHead width={sideWidth} />
-        <TabBar showLights={workspacesCollapsed} />
+        <TabBar showLights={leftCollapsed} activityCtx={activityCtx} />
       </div>
 
       <div className="cc-clip flex flex-1 min-h-0 min-w-0">
-        {/* Izquierda: los AGENTES. Es lo primero que se ve porque en un entorno de
-            desarrollo para agentes lo primero es qué está corriendo; el árbol de
-            archivos es el panel secundario y va del otro lado. */}
-        <ActivityRail agentCount={tabs.length} />
-        {!workspacesCollapsed && (
-          <aside
-            style={{ width: PANEL_W }}
-            className="cc-fade flex flex-col shrink-0 min-h-0
-              bg-gray-50 dark:bg-surface-sunken border-r border-gray-200 dark:border-white/7"
-          >
-            <WorkspacesPanel groups={groups} />
-          </aside>
-        )}
+        {/* A cada lado, un riel con botones y el panel del que esté elegido. Qué hay en cada
+            uno lo decide la persona (ver `activities`): de fábrica, los agentes a la
+            izquierda y los archivos a la derecha. */}
+        <ActivityRail side="left" ctx={activityCtx}>{leftCollapsed && <CollapsedHead />}</ActivityRail>
+        <SidePanel side="left" ctx={activityCtx} />
 
         <div className="cc-clip relative flex-1 min-w-0">
           {/* Las terminales y las demás tabs, siempre montadas para preservar los PTYs, en
@@ -308,15 +306,12 @@ export function AppShell() {
           />
         </div>
 
-        {/* Derecha: los archivos del workspace activo. */}
-        <ExplorerPanel
-          cwd={activeTab?.cwd ?? null}
-          repo={activeRepo}
-          title={activeRepo?.branch ?? activeTab?.cwd.split(/[\\/]/).filter(Boolean).pop() ?? ""}
-        />
+        <SidePanel side="right" ctx={activityCtx} />
+        <ActivityRail side="right" ctx={activityCtx} />
       </div>
 
-      <StatusBar repo={activeRepo} />
+      <StatusBar repo={activeRepo} activityCtx={activityCtx} />
+      <ActivityLayer />
 
       {settingsOpen && <SettingsModal onClose={() => setSettingsOpen(false)} />}
       {accountsOpen && <AccountsModal onClose={() => setAccountsOpen(false)} />}

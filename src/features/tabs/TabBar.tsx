@@ -2,6 +2,8 @@ import { useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { Button, AddIcon, Tooltip } from "neogestify-ui-components";
 
+import { ActivityZone, dropZone } from "@/app/activities/ActivityZone";
+import type { ActivityContext } from "@/app/activities/registry";
 import { WindowLights } from "@/app/WindowLights";
 import { CanvasIcon, GlobeIcon, IphoneIcon, PhoneIcon, SplitRightIcon } from "@/app/icons";
 import { useHasAdb } from "@/features/android/store";
@@ -39,7 +41,7 @@ const BAR_BUTTON = `cc-t flex items-center justify-center w-7 h-7 rounded-md shr
  */
 /** `showLights`: con el panel izquierdo plegado su encabezado queda en 48px y los tres
  *  botones de ventana no entran, así que se mudan acá, al principio de la tira. */
-export function TabBar({ showLights = false }: { showLights?: boolean }) {
+export function TabBar({ showLights = false, activityCtx }: { showLights?: boolean; activityCtx: ActivityContext }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const tabs = useTabsStore((s) => s.tabs);
@@ -78,6 +80,7 @@ export function TabBar({ showLights = false }: { showLights?: boolean }) {
           vecino de al lado. */}
       <div
         data-tauri-drag-region
+        {...dropZone("top")}
         className={`flex items-stretch flex-1 min-w-0 h-9 ${STRIP_BG}`}
         style={{ position: "relative", zIndex: 25 }}
       >
@@ -122,6 +125,7 @@ export function TabBar({ showLights = false }: { showLights?: boolean }) {
         </div>
 
         <div className="flex items-center gap-0.5 shrink-0 pl-1 pr-2" data-tauri-drag-region>
+          <ActivityZone zone="top" ctx={activityCtx} />
           {activeTab && (
             <Tooltip content={t(canvasOn ? "canvas.toggle.off" : "canvas.toggle.on")} placement="bottom">
               <Button variant="icon"

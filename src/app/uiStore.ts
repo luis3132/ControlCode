@@ -1,22 +1,21 @@
 import { create } from "zustand";
 
-import { closePanel, fitPanels, openPanel, type PanelState, type Side } from "@/app/panels";
+import type { Side } from "@/app/activities/model";
+import { closePanel, fitPanels, openPanel, type PanelState } from "@/app/panels";
 
-/** Las secciones del panel derecho. */
-export type ExplorerView = "files" | "search" | "scm";
-
-const VIEWS: ExplorerView[] = ["files", "search", "scm"];
+export interface SideState {
+  collapsed: boolean;
+  /** El id de la actividad cuyo panel se ve. `null` = la primera que haya de ese lado. */
+  panel: string | null;
+}
 
 interface UiState {
-  /** Panel izquierdo (workspaces) plegado: queda solo el riel de iconos. */
-  workspacesCollapsed: boolean;
-  /** Panel derecho (explorador) plegado: queda su columna de iconos. */
-  explorerCollapsed: boolean;
+  /** Los dos paneles laterales. Cuál se abre de qué lado lo dice dónde está su botón (ver
+   *  `activities/sides`). Plegado, queda solo el riel. */
+  sides: Record<Side, SideState>;
   /** El último panel desplegado y el que plegó la app por falta de lugar (ver `panels`). */
   lastOpened: Side;
   autoCollapsed: Side | null;
-  /** Qué sección del panel derecho se ve. */
-  explorerView: ExplorerView;
   /** Columna de repositorios del marketplace plegada, para que las skills se lleven
    *  todo el ancho: gestionar repos es algo que se hace de vez en cuando. */
   marketplaceReposCollapsed: boolean;
@@ -24,16 +23,10 @@ interface UiState {
   /** Las cuentas son su propia pantalla, no una sección de Configuración. */
   accountsOpen: boolean;
 
-  toggleWorkspaces: () => void;
-  toggleExplorer: () => void;
-  /**
-   * Muestra ESA sección, desplegando el panel si hacía falta.
-   *
-   * Antes los iconos del panel plegado solo lo desplegaban, y se abría en la última sección
-   * que había quedado: apretar el icono de git mostraba el árbol de archivos. Un icono
-   * tiene que llevar a lo que dibuja.
-   */
-  openExplorer: (view: ExplorerView) => void;
+  toggleSide: (side: Side) => void;
+  closeSide: (side: Side) => void;
+  /** Muestra ESE panel, desplegando su lado si hacía falta. */
+  showPanel: (side: Side, panel: string) => void;
   toggleMarketplaceRepos: () => void;
   setSettingsOpen: (open: boolean) => void;
   setAccountsOpen: (open: boolean) => void;
@@ -41,63 +34,96 @@ interface UiState {
 
 const KEY = "cc-ui-panels";
 
+type Saved = Pick<UiState, "sides" | "marketplaceReposCollapsed">;
+
+/** Cómo se guardaba cuando cada lado tenía sus secciones fijas. */
+interface OldSaved {
+  workspacesCollapsed?: boolean;
+  explorerCollapsed?: boolean;
+  explorerView?: string;
+}
+
 /** Se recuerda entre arranques: que un panel que plegaste vuelva abierto cada vez es de
  *  las cosas que más molestan de una app de trabajo. */
-function load(): Pick<UiState, "workspacesCollapsed" | "explorerCollapsed" | "explorerView" | "marketplaceReposCollapsed"> {
+function load(): Saved {
   try {
-    const raw = localStorage.getItem(KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw) as Partial<UiState>;
-      return {
-        workspacesCollapsed: Boolean(parsed.workspacesCollapsed),
-        explorerCollapsed: Boolean(parsed.explorerCollapsed),
-        explorerView: VIEWS.includes(parsed.explorerView as ExplorerView) ? parsed.explorerView as ExplorerView : "files",
-        marketplaceReposCollapsed: Boolean(parsed.marketplaceReposCollapsed),
-      };
-    }
+    const saved = JSON.parse(localStorage.getItem(KEY) ?? "{}") as Partial<Saved> & OldSaved;
+    const side = (s: Side, collapsed?: boolean, panel: string | null = null): SideState => ({
+      collapsed: Boolean(saved.sides?.[s]?.collapsed ?? collapsed),
+      panel: saved.sides?.[s]?.panel ?? panel,
+    });
+    return {
+      sides: {
+        left: side("left", saved.workspacesCollapsed),
+        right: side("right", saved.explorerCollapsed, saved.explorerView ? `core.${saved.explorerView}` : null),
+      },
+      marketplaceReposCollapsed: Boolean(saved.marketplaceReposCollapsed),
+    };
   } catch {
     /* localStorage puede fallar o traer basura; los valores por defecto sirven igual */
+    return { sides: { left: { collapsed: false, panel: null }, right: { collapsed: false, panel: null } }, marketplaceReposCollapsed: false };
   }
-  return { workspacesCollapsed: false, explorerCollapsed: false, explorerView: "files", marketplaceReposCollapsed: false };
 }
 
 /** Lo que plegó la app por falta de lugar se guarda como abierto: es lo que la persona
  *  eligió, y en el próximo arranque se vuelve a ajustar al ancho que haya. */
 function persist(state: UiState) {
+  const side = (s: Side): SideState => ({
+    collapsed: state.sides[s].collapsed && state.autoCollapsed !== s,
+    panel: state.sides[s].panel,
+  });
   try {
     localStorage.setItem(KEY, JSON.stringify({
-      workspacesCollapsed: state.workspacesCollapsed && state.autoCollapsed !== "workspaces",
-      explorerCollapsed: state.explorerCollapsed && state.autoCollapsed !== "explorer",
-      explorerView: state.explorerView,
+      sides: { left: side("left"), right: side("right") },
       marketplaceReposCollapsed: state.marketplaceReposCollapsed,
-    }));
+    } satisfies Saved));
   } catch {
     /* no poder recordarlo no es motivo para no plegarlo */
   }
+}
+
+const fitState = (s: UiState): PanelState => ({
+  leftCollapsed: s.sides.left.collapsed,
+  rightCollapsed: s.sides.right.collapsed,
+  lastOpened: s.lastOpened,
+  autoCollapsed: s.autoCollapsed,
+});
+
+/** Lo que decidió `panels`, en la forma del store. */
+function applyFit(s: UiState, { leftCollapsed, rightCollapsed, ...rest }: Partial<PanelState>): Partial<UiState> {
+  return {
+    ...rest,
+    sides: {
+      left: { ...s.sides.left, collapsed: leftCollapsed ?? s.sides.left.collapsed },
+      right: { ...s.sides.right, collapsed: rightCollapsed ?? s.sides.right.collapsed },
+    },
+  };
 }
 
 const width = () => window.innerWidth;
 
 export const useUiStore = create<UiState>((set, get) => ({
   ...load(),
-  lastOpened: "workspaces",
+  lastOpened: "left",
   autoCollapsed: null,
   settingsOpen: false,
   accountsOpen: false,
 
-  toggleWorkspaces: () => {
+  toggleSide: (side) => {
     const s = get();
-    set(s.workspacesCollapsed ? openPanel(s, "workspaces", width()) : closePanel(s, "workspaces"));
+    set(applyFit(s, s.sides[side].collapsed ? openPanel(fitState(s), side, width()) : closePanel(fitState(s), side)));
     persist(get());
   },
-  toggleExplorer: () => {
+  closeSide: (side) => {
     const s = get();
-    set(s.explorerCollapsed ? openPanel(s, "explorer", width()) : closePanel(s, "explorer"));
+    if (s.sides[side].collapsed) return;
+    set(applyFit(s, closePanel(fitState(s), side)));
     persist(get());
   },
-  openExplorer: (explorerView) => {
+  showPanel: (side, panel) => {
     const s = get();
-    set({ explorerView, ...(s.explorerCollapsed ? openPanel(s, "explorer", width()) : {}) });
+    const sides = { ...s.sides, [side]: { ...s.sides[side], panel } };
+    set(applyFit({ ...s, sides }, s.sides[side].collapsed ? openPanel(fitState(s), side, width()) : {}));
     persist(get());
   },
   toggleMarketplaceRepos: () => {
@@ -114,8 +140,9 @@ export const useUiStore = create<UiState>((set, get) => ({
  */
 export function initPanelFit(): () => void {
   const fit = () => {
-    const patch = fitPanels(useUiStore.getState() as PanelState, window.innerWidth);
-    if (Object.keys(patch).length > 0) useUiStore.setState(patch);
+    const s = useUiStore.getState();
+    const patch = fitPanels(fitState(s), window.innerWidth);
+    if (Object.keys(patch).length > 0) useUiStore.setState(applyFit(s, patch));
   };
   fit();
   window.addEventListener("resize", fit);

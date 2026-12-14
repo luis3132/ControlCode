@@ -2,6 +2,8 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "neogestify-ui-components";
 
+import { ActivityZone, dropZone } from "@/app/activities/ActivityZone";
+import type { ActivityContext } from "@/app/activities/registry";
 import { useAccountsStore } from "@/features/accounts/store";
 import { systemAccounts } from "@/features/accounts/usage";
 import { UsageCard } from "@/features/accounts/UsageCard";
@@ -69,7 +71,7 @@ function AccountChip({ account, active, onClick }: { account: AgentAccount; acti
   );
 }
 
-export function StatusBar({ repo }: { repo: RepoInfo | null }) {
+export function StatusBar({ repo, activityCtx }: { repo: RepoInfo | null; activityCtx: ActivityContext }) {
   const { t } = useTranslation();
   const profiles = useAccountsStore((s) => s.accounts);
   const load = useAccountsStore((s) => s.load);
@@ -147,7 +149,7 @@ export function StatusBar({ repo }: { repo: RepoInfo | null }) {
   }, [opened?.id]);
 
   return (
-    <footer ref={barRef} className="relative flex items-center gap-2.5 h-[26px] shrink-0 px-3
+    <footer ref={barRef} {...dropZone("bottom")} className="relative flex items-center gap-2.5 h-[26px] shrink-0 px-3
       bg-gray-100 dark:bg-surface-sunken
       border-t border-gray-200 dark:border-white/7
       text-[10.5px] tabular-nums text-gray-500 dark:text-gray-400 select-none">
@@ -202,6 +204,7 @@ export function StatusBar({ repo }: { repo: RepoInfo | null }) {
       )}
 
       <div className="flex-1" />
+      <ActivityZone zone="bottom" ctx={activityCtx} />
 
       {repo?.branch && (
         <>

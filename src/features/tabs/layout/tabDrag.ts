@@ -1,6 +1,7 @@
 import type React from "react";
 
 import { useTabsStore } from "@/features/tabs/store";
+import { swallowNextClick } from "@/shared/ui/swallowClick";
 
 import { isNoop, stripSlot, zoneAt, zoneBox } from "./dropTarget";
 import { currentLayout, moveItemTo, splitGroup, useLayoutStore, type DropTarget } from "./layoutStore";
@@ -68,16 +69,6 @@ function applyDrop(key: string, target: DropTarget): void {
   else if (target.side === "center") moveItemTo(key, target.groupId);
   else splitGroup(target.groupId, target.side, key);
   if (isAgentKey(key)) syncAgentOrder();
-}
-
-/** Después de soltar, el navegador igual dispara el click sobre la tab: no es un click. */
-function swallowNextClick(): void {
-  const swallow = (e: MouseEvent) => {
-    e.stopPropagation();
-    e.preventDefault();
-  };
-  window.addEventListener("click", swallow, { capture: true, once: true });
-  setTimeout(() => window.removeEventListener("click", swallow, { capture: true }), 0);
 }
 
 /** Para el `onPointerDown` de una tab. Si el puntero no se mueve, es un click común. */
