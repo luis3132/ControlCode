@@ -1608,7 +1608,6 @@
   "chat.file.created": "Créé",
   "chat.file.modified": "Modifié",
   "chat.file.pending": "Modification en cours",
-  "accounts.usage.title": "Utilisation des agents",
   "accounts.usage.refresh": "Actualiser",
   "accounts.usage.retry": "Réessayer",
   "accounts.usage.resetsAt": "Réinitialisation {{when}}",
