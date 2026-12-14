@@ -7,6 +7,7 @@ mod ask;
 mod browser;
 mod canvas;
 mod dispatch;
+mod ios;
 mod shared;
 mod runs;
 mod skills;

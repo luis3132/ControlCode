@@ -441,7 +441,9 @@ fn una_tab_ve_el_navegador_y_una_tarea_ademas_el_broker() {
     // Las de Android: todas se ofrecen, haya o no `adb` en este equipo (si no hay, el servidor
     // no las lista, pero el permiso no estorba).
     let android = offered.iter().filter(|n| n.contains("__android_")).count();
-    assert_eq!(browser.len() + orchestration.len() + git.len() + process.len() + canvas.len() + android + 1, offered.len());
+    // Igual las de iOS, fuera de macOS.
+    let ios = offered.iter().filter(|n| n.contains("__ios_")).count();
+    assert_eq!(browser.len() + orchestration.len() + git.len() + process.len() + canvas.len() + android + ios + 1, offered.len());
 }
 
 /// Usar el teléfono como una persona se aprueba solo, como el navegador. Lo que no vuelve
@@ -462,6 +464,33 @@ fn android_se_aprueba_solo_salvo_instalar_shell_y_emulador() {
     assert_eq!(annotations("android_snapshot")["readOnlyHint"], json!(true));
     assert_eq!(annotations("android_tap")["readOnlyHint"], json!(false));
     assert_eq!(annotations("android_shell")["destructiveHint"], json!(true));
+}
+
+/// Las mismas reglas con un iPhone o un simulador.
+#[test]
+fn ios_se_aprueba_solo_salvo_instalar_y_los_simuladores() {
+    use super::mcp::{annotations, auto_approved};
+    for name in [
+        "ios_devices", "ios_snapshot", "ios_screenshot", "ios_tap", "ios_swipe", "ios_type", "ios_key", "ios_button",
+        "ios_app", "ios_wait", "ios_log",
+    ] {
+        assert!(auto_approved(name), "{name}");
+    }
+    for name in ["ios_install", "ios_simulator"] {
+        assert!(!auto_approved(name), "{name}");
+    }
+    assert_eq!(annotations("ios_snapshot")["readOnlyHint"], json!(true));
+    assert_eq!(annotations("ios_tap")["readOnlyHint"], json!(false));
+    assert_eq!(annotations("ios_install")["destructiveHint"], json!(true));
+}
+
+/// Afuera de macOS no hay con qué: no se ofrecen ni se nombran en las instrucciones.
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn ios_no_aparece_fuera_de_macos() {
+    let listed = super::mcp::tools_for(&super::mcp::McpContext::Task("t".into()), "");
+    assert!(!listed.iter().any(|t| t["name"].as_str().is_some_and(|n| n.starts_with("ios_"))));
+    assert!(listed.iter().any(|t| t["name"] == "browser_click"));
 }
 
 /// El canvas se aprueba solo —acomodar la vista es para lo que está— salvo lanzar un agente

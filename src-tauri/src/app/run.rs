@@ -35,6 +35,20 @@ pub fn run() {
             crate::android::commands::android_select,
             crate::android::commands::android_start_avd,
             crate::android::commands::android_stream,
+            crate::ios::commands::ios_status,
+            crate::ios::commands::ios_mirror_status,
+            crate::ios::commands::ios_boot,
+            crate::ios::commands::ios_shutdown,
+            crate::ios::commands::ios_button,
+            crate::ios::commands::ios_rotate,
+            crate::ios::commands::ios_orientation,
+            crate::ios::commands::ios_screenshot,
+            crate::ios::commands::ios_select,
+            crate::ios::commands::ios_reset,
+            crate::ios::commands::ios_attach,
+            crate::ios::commands::ios_place,
+            crate::ios::commands::ios_detach,
+            crate::ios::commands::ios_mark,
             // Terminal embebida (PTY)
             crate::terminal::pty_create,
             crate::terminal::pty_attach,
@@ -327,6 +341,8 @@ pub fn run() {
                 crate::explorer::watch::forget_window(window.label());
                 // Sus terminales no van a pedir que las maten: se matan acá.
                 crate::terminal::kill_window_ptys_later(window.label().to_string());
+                // Ni a cerrar sus pantallas de iOS: un iPhone seguiría espejando para nadie.
+                crate::ios::commands::window_closed(window.app_handle(), window.label());
             }
             tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_) => {
                 let _ = window.emit("cc-window-bounds-changed", ());
@@ -395,6 +411,7 @@ pub fn run() {
                 crate::terminal::kill_all_sessions();
                 crate::runs::kill_all_tasks();
                 crate::chat::kill_all();
+                crate::ios::stop_all();
             }
             if let tauri::RunEvent::ExitRequested { api, .. } = event {
                 let windows = app_handle.webview_windows();

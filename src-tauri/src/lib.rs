@@ -11,6 +11,7 @@ mod database;
 mod explorer;
 mod forge;
 mod graphify;
+mod ios;
 pub mod ipc;
 mod marketplace;
 mod orchestrator;

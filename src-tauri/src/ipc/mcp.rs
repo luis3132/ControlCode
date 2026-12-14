@@ -28,6 +28,9 @@ use serde_json::{json, Value};
 use std::io::{BufRead, Write};
 use crate::forge::tools::{GitTool, GIT_TOOLS};
 
+mod ios;
+use ios::IOS_TOOLS;
+
 /// El nombre con el que el agente la ve: `mcp__controlcode__approve_tool_use`.
 pub const SERVER_NAME: &str = "controlcode";
 pub const TOOL_NAME: &str = "approve_tool_use";
@@ -134,6 +137,7 @@ fn tool_names() -> Vec<&'static str> {
     names.extend(PROCESS_TOOLS.iter().map(|t| t.name));
     names.extend(CANVAS_TOOLS.iter().map(|t| t.name));
     names.extend(ANDROID_TOOLS.iter().map(|t| t.name));
+    names.extend(IOS_TOOLS.iter().map(|t| t.name));
     names.push(ASK_TOOL);
     names.push(TOOL_NAME);
     names
@@ -1287,18 +1291,19 @@ need to see how it looks, android_logcat for crashes. android_app launches apps 
 /// Las instrucciones del servidor para este equipo.
 fn instructions() -> String {
     let mut text = INSTRUCTIONS.to_string();
-    if android_available() {
+    let ios = crate::ios::available().then_some(ios::INSTRUCTIONS);
+    for extra in [android_available().then_some(ANDROID_INSTRUCTIONS), ios].into_iter().flatten() {
         // Antes de la línea final ("Everything pages … return"), que vale para todas.
         match text.rfind("\nEverything ") {
-            Some(at) => text.insert_str(at, ANDROID_INSTRUCTIONS),
-            None => text.push_str(ANDROID_INSTRUCTIONS),
+            Some(at) => text.insert_str(at, extra),
+            None => text.push_str(extra),
         }
     }
     text
 }
 
 /// Le pasa el pedido al dispositivo y devuelve el texto, y la imagen si la hay.
-fn android<F>(context: &McpContext, tool: &AndroidTool, arguments: Value, send: &mut F) -> Value
+fn device<F>(context: &McpContext, command: &str, tool: &AndroidTool, arguments: Value, send: &mut F) -> Value
 where
     F: FnMut(&str, Value) -> Result<Value, String>,
 {
@@ -1309,7 +1314,7 @@ where
     request.insert("op".into(), json!(tool.op));
     let mut payload = context.scope();
     payload["request"] = Value::Object(request);
-    match send("android.run", payload) {
+    match send(command, payload) {
         Ok(data) => {
             let text = data.get("text").and_then(Value::as_str).map(str::to_string).unwrap_or_else(|| data.to_string());
             let mut content = Vec::new();
@@ -1539,7 +1544,9 @@ where
     } else if let Some(tool) = CANVAS_TOOLS.iter().find(|t| t.name == name) {
         canvas(context, tool, args, send)
     } else if let Some(tool) = ANDROID_TOOLS.iter().find(|t| t.name == name) {
-        android(context, tool, args, send)
+        device(context, "android.run", tool, args, send)
+    } else if let Some(tool) = IOS_TOOLS.iter().find(|t| t.name == name) {
+        device(context, "ios.run", tool, args, send)
     } else if name == ASK_TOOL {
         ask(context, args, send)
     } else {
@@ -1718,7 +1725,7 @@ fn ok(id: Value, result: Value) -> Value {
     json!({ "jsonrpc": "2.0", "id": id, "result": result })
 }
 
-fn tools_for(context: &McpContext, prefix: &str) -> Vec<Value> {
+pub(super) fn tools_for(context: &McpContext, prefix: &str) -> Vec<Value> {
     let mut tools = Vec::new();
     if matches!(context, McpContext::Task(_) | McpContext::Chat { .. }) {
         tools.push(approve_schema());
@@ -1737,6 +1744,9 @@ fn tools_for(context: &McpContext, prefix: &str) -> Vec<Value> {
     tools.extend(CANVAS_TOOLS.iter().map(|t| schema(t.name, t.description, (t.properties)(), t.required)));
     if android_available() {
         tools.extend(ANDROID_TOOLS.iter().map(|t| schema(t.name, t.description, (t.properties)(), t.required)));
+    }
+    if crate::ios::available() {
+        tools.extend(IOS_TOOLS.iter().map(|t| schema(t.name, t.description, (t.properties)(), t.required)));
     }
     tools.push(ask_schema());
     // Todo el texto de una vez y en un solo lugar: el `name` queda pelado (lo prefija la
@@ -1766,7 +1776,7 @@ const BROWSER_READ_ONLY: &[&str] = &[
 /// Las que pueden romper algo que no vuelve solo: correr código arbitrario en la página
 /// del usuario (puede borrar sus datos por la API de su app) y parar el trabajo de un
 /// agente.
-const DESTRUCTIVE: &[&str] = &["browser_eval", "task_cancel", "process_stop", "android_install", "android_shell"];
+const DESTRUCTIVE: &[&str] = &["browser_eval", "task_cancel", "process_stop", "android_install", "android_shell", "ios_install"];
 
 /// Si una tool solo lee: no cambia la página, el repo, el host ni el run.
 fn is_read_only(name: &str) -> bool {
@@ -1776,6 +1786,7 @@ fn is_read_only(name: &str) -> bool {
         || PROCESS_TOOLS.iter().any(|t| t.name == name && t.read_only)
         || CANVAS_TOOLS.iter().any(|t| t.name == name && t.read_only)
         || ANDROID_TOOLS.iter().any(|t| t.name == name && t.read_only)
+        || IOS_TOOLS.iter().any(|t| t.name == name && t.read_only)
         // Preguntar y pedir permiso no tocan nada: muestran una tarjeta.
         || name == ASK_TOOL
         || name == TOOL_NAME
@@ -1821,6 +1832,7 @@ pub fn auto_approved(name: &str) -> bool {
         || PROCESS_TOOLS.iter().any(|t| t.name == name && t.read_only)
         || CANVAS_TOOLS.iter().any(|t| t.name == name && t.auto)
         || ANDROID_TOOLS.iter().any(|t| t.name == name && t.auto)
+        || IOS_TOOLS.iter().any(|t| t.name == name && t.auto)
 }
 
 /// Las tools de una tab (sin la de permisos, que es solo de las tareas de fondo), con si se

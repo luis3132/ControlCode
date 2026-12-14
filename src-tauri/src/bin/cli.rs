@@ -113,6 +113,12 @@ ANDROID
                                               Es el mismo camino que usan las
                                               herramientas android_* del MCP.
 
+IOS (solo macOS, con Xcode)
+  ios run --json-args '{\"cwd\":\"...\",         Una orden a un simulador o a un iPhone:
+          \"request\":{\"op\":\"snapshot\"}}'       devices, snapshot, tap, type, button, app…
+                                              Es el mismo camino que usan las
+                                              herramientas ios_* del MCP.
+
 AGENTES, CUENTAS Y SKILLS
   agents                                      Qué poner en --agent (incluye las custom)
   accounts                                    Qué poner en --account, por TUI
@@ -473,7 +479,7 @@ fn read_timeout_for(command: &str, args: &Value) -> Duration {
         }
         "browser.run" => Duration::from_secs(controlcode_lib::ipc::mcp::BROWSER_TIMEOUT_SECS + 15),
         // Instalar un APK o esperar a que arranque un emulador lleva minutos.
-        "android.run" => Duration::from_secs(controlcode_lib::ipc::mcp::ANDROID_TIMEOUT_SECS),
+        "android.run" | "ios.run" => Duration::from_secs(controlcode_lib::ipc::mcp::ANDROID_TIMEOUT_SECS),
         // Esperar a que terminen workers: lo que pidió el agente, más margen.
         "run.await" => {
             let requested = args.pointer("/args/timeout_s").and_then(Value::as_u64).unwrap_or(300).clamp(10, 1800);
