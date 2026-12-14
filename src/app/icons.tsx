@@ -59,21 +59,6 @@ export function DotsIcon({ className }: IconProps) {
 }
 
 /**
- * El anillo de "corriendo": un arco sobre una pista tenue.
- *
- * No gira. Una animación por cada agente en un panel con varios es ruido constante en la
- * periferia de la vista, y acá el estado se lee de un vistazo sin necesidad de moverse.
- */
-export function RunningIcon({ className }: IconProps) {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" strokeWidth={2.6} strokeLinecap="round" className={className}>
-      <circle cx="12" cy="12" r="9" stroke="currentColor" opacity={0.25} />
-      <path d="M12 3a9 9 0 019 9" stroke="currentColor" />
-    </svg>
-  );
-}
-
-/**
  * Carpeta abierta: la que está desplegada en el explorador.
  *
  * Va acá porque la librería solo trae la cerrada. Y a diferencia del resto de este

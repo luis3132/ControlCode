@@ -42,6 +42,7 @@ import { useProcessEvents } from "@/features/processes/useProcessEvents";
 import { initNotifications } from "@/features/notifications/watch";
 import { detectAgents } from "@/features/agents/ipc";
 import { loadWindowState, type RestoredTabRow } from "@/features/tabs/ipc";
+import { useTerminalActivityWatch } from "@/features/terminal/terminalActivity";
 import { markDormant } from "@/features/terminal/hibernation";
 
 /** Las rutas que se muestran como modal encima de las terminales en vez de reemplazarlas. */
@@ -120,6 +121,8 @@ export function AppShell() {
   useFleetEvents();
   // Los subprocesos, igual: la insignia del riel los cuenta con la sección cerrada.
   useProcessEvents();
+  // Qué terminales están trabajando, para las tabs y para la lista de Carpetas.
+  useTerminalActivityWatch();
 
   useEffect(() => {
     detectAgents().then(setDetectedAgents);
@@ -250,7 +253,15 @@ export function AppShell() {
             desarrollo para agentes lo primero es qué está corriendo; el árbol de
             archivos es el panel secundario y va del otro lado. */}
         <ActivityRail agentCount={tabs.length} />
-        {!workspacesCollapsed && <WorkspacesPanel groups={groups} width={PANEL_W} />}
+        {!workspacesCollapsed && (
+          <aside
+            style={{ width: PANEL_W }}
+            className="cc-fade flex flex-col shrink-0 min-h-0
+              bg-gray-50 dark:bg-surface-sunken border-r border-gray-200 dark:border-white/7"
+          >
+            <WorkspacesPanel groups={groups} />
+          </aside>
+        )}
 
         <div className="cc-clip relative flex-1 min-w-0">
           {/* Las terminales y las demás tabs, siempre montadas para preservar los PTYs, en
