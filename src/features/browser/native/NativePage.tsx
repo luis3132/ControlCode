@@ -2,11 +2,13 @@ import { useEffect, useRef, useState } from "react";
 
 import { boxOf, clippingAncestors, coversOf, type Box } from "@/shared/nativeSurface";
 
-import { capturePage, closePage, openPage, placePage } from "./ipc";
-import { isCovered, placeOf, samePlace, type Place } from "./surface";
+import { capturePage, closePage, openPage, pagesClickThrough, placePage } from "./ipc";
+import { hiddenPlace, isCovered, placeOf, samePlace, type Place } from "./surface";
 
 /** Cada cuánto se busca qué hay por encima. El lugar se mide en cada cuadro; esto es más caro. */
 const COVER_MS = 120;
+/** Cada cuánto se renueva la foto de una página que se mira pero no se toca (ver `pagesClickThrough`). */
+const STILL_MS = 1500;
 
 /**
  * El hueco de una página nativa: no dibuja nada, le dice a la página dónde ponerse.
@@ -56,7 +58,21 @@ export function NativePage({ viewId, url, zoom, shown, script, onError }: {
     let dirty = true;
     let covered = false;
     let photo: string | null = null;
+    let shotAt = -Infinity;
+    /** La foto ya se ve: recién ahí la página se puede esconder sin que parpadee. */
+    let posed = false;
     let frame = 0;
+
+    const shoot = () => {
+      shotAt = performance.now();
+      return capturePage(viewId).then((png) => {
+        if (!covered) return;
+        if (photo) URL.revokeObjectURL(photo);
+        photo = URL.createObjectURL(new Blob([png], { type: "image/png" }));
+        setStill(photo);
+        requestAnimationFrame(() => requestAnimationFrame(() => { posed = covered; }));
+      }).catch(() => undefined);
+    };
 
     const look = (interactive: boolean) => {
       lookedAt = performance.now();
@@ -78,23 +94,20 @@ export function NativePage({ viewId, url, zoom, shown, script, onError }: {
         lookedFrom = from;
       }
       const bounds = { x: 0, y: 0, width: innerWidth, height: innerHeight };
-      const next = placeOf(rect, el.offsetWidth || rect.width, latest.current.zoom, [bounds, ...clips.map(boxOf)], covers, visible, interactive);
+      const live = placeOf(rect, el.offsetWidth || rect.width, latest.current.zoom, [bounds, ...clips.map(boxOf)], covers, visible, interactive);
+      // Donde el click es para la app y la página se lo quedaría, va una foto en su lugar.
+      const frozen = live.visible !== null && !interactive && !pagesClickThrough();
+      const next = frozen && posed ? hiddenPlace(el.offsetWidth || rect.width, el.offsetHeight || rect.height, latest.current.zoom) : live;
+      if (frozen && covered && performance.now() - shotAt > STILL_MS) void shoot();
       if (samePlace(sent, next)) return;
       sent = next;
       placePage(viewId, next).catch(() => undefined);
-      if (isCovered(next) === covered) return;
+      if ((frozen || isCovered(next)) === covered) return;
       covered = !covered;
-      if (!covered) {
-        // Recién cuando la página volvió a dibujarse encima: si no, parpadea.
-        setTimeout(() => { if (!covered) setStill(null); }, 100);
-        return;
-      }
-      capturePage(viewId).then((png) => {
-        if (!covered) return;
-        if (photo) URL.revokeObjectURL(photo);
-        photo = URL.createObjectURL(new Blob([png], { type: "image/png" }));
-        setStill(photo);
-      }).catch(() => undefined);
+      posed = false;
+      if (covered) void shoot();
+      // Recién cuando la página volvió a dibujarse encima: si no, parpadea.
+      else setTimeout(() => { if (!covered) setStill(null); }, 100);
     };
 
     place();

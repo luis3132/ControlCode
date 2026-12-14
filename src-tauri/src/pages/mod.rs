@@ -14,7 +14,8 @@
 //! ## Las partes
 //!
 //! - `model`: geometría, eventos y reglas, sin nada de la app. Probado.
-//! - `linux`: WebKitGTK. Corre entera en el hilo de la interfaz y avisa por un `Sink`.
+//! - `linux` (WebKitGTK) y `windows` (WebView2): la página en sí. Corren enteras en el hilo de la
+//!   interfaz y avisan por un `Sink`. macOS todavía no tiene la suya.
 //! - Este archivo: los comandos, y a qué ventana de la app le toca cada aviso.
 //!
 //! La página NO tiene acceso a la app: no es un `Webview` de Tauri, así que no hay `invoke` ni
@@ -24,10 +25,15 @@
 mod linux;
 #[cfg(target_os = "linux")]
 use linux as native;
-#[cfg(not(target_os = "linux"))]
+#[cfg(windows)]
+mod windows;
+#[cfg(windows)]
+use windows as native;
+#[cfg(not(any(target_os = "linux", windows)))]
 mod unsupported;
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", windows)))]
 use unsupported as native;
+#[cfg_attr(not(any(target_os = "linux", windows)), allow(dead_code))]
 mod model;
 
 use std::collections::HashMap;
@@ -43,6 +49,8 @@ use model::{Cookie, Event, Place};
 
 /// Una captura o las cookies tardan milisegundos: si no llegaron en esto, no van a llegar.
 const PATIENCE: Duration = Duration::from_secs(10);
+/// Abrir la primera levanta el navegador entero, y con el disco ocupado tarda.
+const OPENING: Duration = Duration::from_secs(40);
 
 /// De qué ventana de la app es cada página: a esa, y no a todas, se le cuenta lo que le pasa.
 fn owners() -> MutexGuard<'static, HashMap<String, String>> {
@@ -78,10 +86,19 @@ async fn on_main<R: Runtime, T: Send + 'static>(
     rx.await.map_err(|_| "La interfaz no respondió.".to_string())?
 }
 
-/// ¿Hay páginas nativas en este sistema? Si no, la interfaz usa el proxy.
+/// Lo que la interfaz tiene que saber de las páginas de este sistema.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Support {
+    /// Una página que no recibe el mouse (`Place::interactive`) se lo deja a la app. Si no, donde
+    /// el click es para la app la página no puede estar: va una foto.
+    click_through: bool,
+}
+
+/// `None` si en este sistema no hay páginas nativas: la interfaz usa el proxy.
 #[tauri::command]
-pub fn pages_supported() -> bool {
-    native::SUPPORTED
+pub fn pages_supported() -> Option<Support> {
+    native::SUPPORTED.then_some(Support { click_through: native::CLICK_THROUGH })
 }
 
 /// Abre la página `id` con `script` adentro de cada documento. Si ya existe —la abrió otra
@@ -93,13 +110,19 @@ pub async fn pages_open<R: Runtime>(window: WebviewWindow<R>, id: String, url: S
     std::fs::create_dir_all(&profile).map_err(|e| e.to_string())?;
     owners().insert(id.clone(), window.label().to_string());
     let sink = app.clone();
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let name = id.clone();
     on_main(&app, move || {
         native::set_sink(std::rc::Rc::new(move |id, event| tell(&sink, id, event)));
-        native::open_in(&window, &profile, &id, &url, &script).inspect_err(|_| {
-            owners().remove(&id);
-        })
+        native::open_in(&window, &profile, &name, &url, &script, move |opened| drop(tx.send(opened)));
+        Ok(())
     })
-    .await
+    .await?;
+    let opened = patiently(rx, OPENING).await.and_then(|opened| opened);
+    if opened.is_err() {
+        owners().remove(&id);
+    }
+    opened
 }
 
 /// La página cambió de lugar, de zoom, dejó de verse o le apareció algo encima.
@@ -161,14 +184,14 @@ pub async fn pages_watch<R: Runtime>(app: AppHandle<R>, id: String, on: bool) ->
 pub async fn pages_capture<R: Runtime>(app: AppHandle<R>, id: String) -> Result<Response, String> {
     let (tx, rx) = tokio::sync::oneshot::channel();
     on_main(&app, move || native::capture(&id, Box::new(move |png| drop(tx.send(png))))).await?;
-    Ok(Response::new(patiently(rx).await??))
+    Ok(Response::new(patiently(rx, PATIENCE).await??))
 }
 
 #[tauri::command]
 pub async fn pages_cookies<R: Runtime>(app: AppHandle<R>, id: String, url: String) -> Result<Vec<Cookie>, String> {
     let (tx, rx) = tokio::sync::oneshot::channel();
     on_main(&app, move || native::cookies(&id, &url, move |list| drop(tx.send(list)))).await?;
-    patiently(rx).await
+    patiently(rx, PATIENCE).await
 }
 
 /// Borra una cookie de `url` por su nombre, o todas.
@@ -176,17 +199,19 @@ pub async fn pages_cookies<R: Runtime>(app: AppHandle<R>, id: String, url: Strin
 pub async fn pages_delete_cookies<R: Runtime>(app: AppHandle<R>, id: String, url: String, name: Option<String>) -> Result<(), String> {
     let (tx, rx) = tokio::sync::oneshot::channel();
     on_main(&app, move || native::delete_cookies(&id, &url, name, move |()| { let _ = tx.send(()); })).await?;
-    patiently(rx).await
+    patiently(rx, PATIENCE).await
 }
 
 /// Cambia el script que entra en cada documento, desde el próximo que cargue.
 #[tauri::command]
 pub async fn pages_script<R: Runtime>(app: AppHandle<R>, id: String, script: String) -> Result<(), String> {
-    on_main(&app, move || native::set_script(&id, &script)).await
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    on_main(&app, move || native::set_script(&id, &script, move |()| { let _ = tx.send(()); })).await?;
+    patiently(rx, PATIENCE).await
 }
 
-async fn patiently<T>(rx: tokio::sync::oneshot::Receiver<T>) -> Result<T, String> {
-    tokio::time::timeout(PATIENCE, rx)
+async fn patiently<T>(rx: tokio::sync::oneshot::Receiver<T>, limit: Duration) -> Result<T, String> {
+    tokio::time::timeout(limit, rx)
         .await
         .map_err(|_| "El navegador tardó demasiado.".to_string())?
         .map_err(|_| "La página se cerró antes de contestar.".to_string())
@@ -200,6 +225,11 @@ pub async fn pages_close<R: Runtime>(app: AppHandle<R>, id: String) -> Result<()
         Ok(())
     })
     .await
+}
+
+/// Una ventana de la app se movió o cambió de monitor. En el hilo de la interfaz.
+pub fn window_moved() {
+    native::window_moved();
 }
 
 /// Cierra todas las páginas de una ventana: cuando se cierra, o cuando su interfaz arranca de

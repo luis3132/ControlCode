@@ -34,13 +34,19 @@ const listeners = new Map<string, (event: PageEvent) => void>();
  *  cuando su tab se monta, y su título y su primer mensaje no se repiten. */
 const early = new Map<string, PageEvent[]>();
 let supported = false;
+let clickThrough = true;
 
 /** ¿Las páginas son nativas? Si no, el navegador usa el proxy. Se sabe desde el arranque. */
 export const nativePages = () => supported;
 
+/** ¿Una página que no recibe el mouse se lo deja a la app? En Windows no se puede. */
+export const pagesClickThrough = () => clickThrough;
+
 /** Una vez por ventana, antes de mostrar nada. */
 export async function initNativePages(): Promise<void> {
-  if (!(await invoke<boolean>("pages_supported"))) return;
+  const support = await invoke<{ clickThrough: boolean } | null>("pages_supported");
+  if (!support) return;
+  clickThrough = support.clickThrough;
   // Si la interfaz se recargó, las páginas de antes siguen abiertas y ya no son de nadie.
   await invoke("pages_reset");
   await getCurrentWebviewWindow().listen<PageEvent & { id: string }>("page-event", ({ payload }) => {

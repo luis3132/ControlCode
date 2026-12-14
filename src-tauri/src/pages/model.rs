@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 /// El canal por el que el runtime de la página le habla a la app.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub const CHANNEL: &str = "ccpage";
 
 /// Va antes que el runtime en cada documento, y es por donde se hablan con la app: `post` para
@@ -64,8 +65,7 @@ impl Rect {
     }
 
     /// Multiplicado por la escala del monitor. Solo Windows trabaja en píxeles físicos.
-    #[cfg_attr(not(windows), allow(dead_code))]
-    pub fn scaled(&self, by: f64) -> Rect {
+    fn scaled(&self, by: f64) -> Rect {
         Rect { x: self.x * by, y: self.y * by, width: self.width * by, height: self.height * by }
     }
 
@@ -99,7 +99,9 @@ pub struct Place {
     /// Lo que la app tiene por encima: menús, diálogos.
     #[serde(default)]
     pub holes: Vec<Rect>,
-    /// Recibe el mouse. Si no, se ve pero el click es para la app.
+    /// Recibe el mouse. Si no, se ve pero el click es para la app. Solo donde eso se puede (ver
+    /// `Support::click_through`).
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     pub interactive: bool,
 }
 
@@ -108,6 +110,20 @@ impl Place {
     pub fn parts(&self) -> Vec<Rect> {
         let start: Vec<Rect> = self.visible.into_iter().filter(|r| r.width > 0.0 && r.height > 0.0).collect();
         self.holes.iter().fold(start, |parts, hole| parts.into_iter().flat_map(|p| p.minus(*hole)).collect())
+    }
+
+    /// En píxeles físicos: dónde va la página en la ventana (`[x, y, ancho, alto]`), y qué se
+    /// pinta de ella (`[izquierda, arriba, derecha, abajo]`, relativo a la página).
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub fn physical(&self, scale: f64) -> ([i32; 4], Vec<[i32; 4]>) {
+        let bounds = self.rect.scaled(scale).pixels();
+        // Cada parte se redondea en la ventana y recién ahí se pasa a la página: redondearlas por
+        // separado correría el borde de un hueco un píxel respecto del menú que lo ocupa.
+        let cut = |part: Rect| {
+            let [x, y, w, h] = Rect { x: part.x + self.rect.x, y: part.y + self.rect.y, ..part }.scaled(scale).pixels();
+            [x - bounds[0], y - bounds[1], x - bounds[0] + w, y - bounds[1] + h]
+        };
+        (bounds, self.parts().into_iter().map(cut).collect())
     }
 }
 
@@ -128,6 +144,40 @@ pub enum Shortcut {
     ZoomOut,
     ZoomReset,
     Devtools,
+}
+
+/// El atajo de una tecla de Windows (su código virtual). Con el foco en la página las teclas no
+/// pasan por la app. Son los mismos que en Linux (ver `shortcut` en `linux`).
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn shortcut_of(key: u32, ctrl: bool, shift: bool, alt: bool) -> Option<Shortcut> {
+    const TAB: u32 = 0x09;
+    const LEFT: u32 = 0x25;
+    const RIGHT: u32 = 0x27;
+    const F5: u32 = 0x74;
+    const F12: u32 = 0x7B;
+    // La de la fila de arriba (cualquier distribución) y la del teclado numérico.
+    const PLUS: [u32; 2] = [0xBB, 0x6B];
+    const MINUS: [u32; 2] = [0xBD, 0x6D];
+    const ZERO: [u32; 2] = [0x30, 0x60];
+    let letter = |c: char| key == c as u32;
+    Some(match (ctrl, shift, alt) {
+        (false, false, false) if key == F5 => Shortcut::Reload,
+        (false, false, false) if key == F12 => Shortcut::Devtools,
+        (false, false, true) if key == LEFT => Shortcut::Back,
+        (false, false, true) if key == RIGHT => Shortcut::Forward,
+        (true, true, false) if letter('I') => Shortcut::Devtools,
+        (true, _, false) if PLUS.contains(&key) => Shortcut::ZoomIn,
+        (true, _, false) if MINUS.contains(&key) => Shortcut::ZoomOut,
+        (true, true, false) if key == TAB => Shortcut::PreviousTab,
+        (true, false, false) if key == TAB => Shortcut::NextTab,
+        (true, false, false) if ZERO.contains(&key) => Shortcut::ZoomReset,
+        (true, false, false) if letter('T') => Shortcut::NewTab,
+        (true, false, false) if letter('W') => Shortcut::CloseTab,
+        (true, false, false) if letter('L') => Shortcut::Address,
+        (true, false, false) if letter('R') => Shortcut::Reload,
+        (true, false, false) if letter('F') => Shortcut::Find,
+        _ => return None,
+    })
 }
 
 /// Lo que le pasa a una página, como le llega a la interfaz.
@@ -171,8 +221,23 @@ pub fn navigable(url: &str) -> bool {
     lower.starts_with("http://") || lower.starts_with("https://") || lower == "about:blank"
 }
 
+/// Un esquema que no es de la web: lo abre el sistema. Los de adentro de una página (`blob:`,
+/// `data:`) sí son de la web.
+pub fn external(url: &str) -> bool {
+    !["http:", "https:", "about:", "blob:", "data:", "javascript:", "webkit:"].iter().any(|s| url.starts_with(s))
+}
+
 pub fn host_of(url: &str) -> String {
     url.split("://").nth(1).and_then(|rest| rest.split(['/', '?', '#']).next()).unwrap_or(url).to_string()
+}
+
+/// El host sin el puerto.
+pub fn name_of(url: &str) -> String {
+    let host = host_of(url);
+    match host.rsplit_once(':') {
+        Some((name, port)) if !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()) => name.to_string(),
+        _ => host,
+    }
 }
 
 /// ¿Es esta máquina? El mismo criterio que `isLocalUrl` en la interfaz.
@@ -181,8 +246,9 @@ pub fn is_local(host: &str) -> bool {
     host == "localhost" || host.ends_with(".localhost") || host.ends_with(".local") || host == "::1" || host == "0.0.0.0" || host.starts_with("127.")
 }
 
-/// Lo que se ve cuando un sitio no contesta: cuál, por qué, y cómo volver a probar. `error` ya
+/// Lo que se ve en Linux cuando un sitio no contesta (WebView2 trae la suya): cuál, por qué, y cómo volver a probar. `error` ya
 /// viene en el idioma del sistema.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub fn failure_page(url: &str, error: &str) -> String {
     let escape = |s: &str| s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;");
     format!(
@@ -202,6 +268,7 @@ pub fn new_id() -> String {
 
 /// Dónde guardar una descarga: `informe.pdf`, y si ya está, `informe (1).pdf`. El nombre lo elige
 /// el sitio, así que se queda solo con la última parte: no puede salir de la carpeta.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub fn unique_path(dir: &Path, suggested: &str) -> PathBuf {
     let name = suggested.rsplit(['/', '\\']).next().unwrap_or("").trim().trim_start_matches('.');
     let name = if name.is_empty() { "descarga" } else { name };
@@ -251,6 +318,33 @@ mod test {
     }
 
     #[test]
+    fn en_pixeles_fisicos_el_hueco_cae_justo_sobre_el_menu() {
+        let mut place = place(Some(r(0.0, 0.0, 800.0, 600.0)), vec![]);
+        place.rect = r(10.5, 20.0, 800.0, 600.0);
+        let (bounds, parts) = place.physical(1.25);
+        assert_eq!(bounds, [13, 25, 1001, 750]);
+        assert_eq!(parts, vec![[0, 0, 1001, 750]]);
+        // Un menú a 100 px del borde de la página: en la ventana empieza en (110.5 * 1.25).
+        place.holes = vec![r(100.0, 0.0, 700.0, 600.0)];
+        assert_eq!(place.physical(1.25).1, vec![[0, 0, 126, 750]]);
+        place.visible = None;
+        assert!(place.physical(1.25).1.is_empty());
+    }
+
+    #[test]
+    fn los_atajos_de_windows() {
+        let key = |c: char| c as u32;
+        assert_eq!(shortcut_of(key('T'), true, false, false), Some(Shortcut::NewTab));
+        assert_eq!(shortcut_of(0x09, true, true, false), Some(Shortcut::PreviousTab));
+        assert_eq!(shortcut_of(0x7B, false, false, false), Some(Shortcut::Devtools));
+        assert_eq!(shortcut_of(0x25, false, false, true), Some(Shortcut::Back));
+        assert_eq!(shortcut_of(0xBB, true, true, false), Some(Shortcut::ZoomIn));
+        // Escribir no es un atajo, y Ctrl+Alt es AltGr: así se escribe la @ en varios teclados.
+        assert_eq!(shortcut_of(key('T'), false, false, false), None);
+        assert_eq!(shortcut_of(key('L'), true, false, true), None);
+    }
+
+    #[test]
     fn solo_abre_paginas_web() {
         for ok in ["https://accounts.google.com/", "HTTP://localhost:5173", "about:blank"] {
             assert!(navigable(ok), "{ok}");
@@ -263,6 +357,9 @@ mod test {
     #[test]
     fn el_host_y_si_es_de_esta_maquina() {
         assert_eq!(host_of("https://localhost:8443/a?b#c"), "localhost:8443");
+        assert_eq!(name_of("https://localhost:8443/a"), "localhost");
+        assert_eq!(name_of("https://[::1]/"), "[::1]");
+        assert!(external("mailto:a@b.c") && !external("blob:https://x.com/1"));
         assert!(is_local("localhost") && is_local("127.0.0.1") && is_local("[::1]") && is_local("app.localhost"));
         assert!(!is_local("localhost.evil.com") && !is_local("example.com"));
     }

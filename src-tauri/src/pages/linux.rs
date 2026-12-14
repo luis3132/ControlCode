@@ -30,9 +30,11 @@ use webkit2gtk::{
     WebContextExt, WebInspectorExt, WebResourceExt, WebView, WebViewExt, WebsiteDataManager, WebsiteDataManagerExt, WindowPropertiesExt,
 };
 
-use super::model::{failure_page, host_of, is_local, navigable, new_id, unique_path, Cookie, Event, Place, Rect, Shortcut, BRIDGE, CHANNEL};
+use super::model::{external, failure_page, host_of, is_local, name_of, navigable, new_id, unique_path, Cookie, Event, Place, Rect, Shortcut, BRIDGE, CHANNEL};
 
 pub const SUPPORTED: bool = true;
+/// La página deja pasar el click a la app donde no es para ella (ver `apply_input`).
+pub const CLICK_THROUGH: bool = true;
 
 /// A quién contarle lo que pasa en las páginas.
 pub type Sink = Rc<dyn Fn(&str, Event)>;
@@ -90,9 +92,12 @@ fn is_open(id: &str) -> bool {
 }
 
 /// Abre la página `id` en esa ventana de la app.
-pub fn open_in<R: tauri::Runtime>(window: &tauri::WebviewWindow<R>, profile: &Path, id: &str, url: &str, script: &str) -> Result<(), String> {
-    open(&window.default_vbox().map_err(|e| e.to_string())?, profile, id, url, script)
+pub fn open_in<R: tauri::Runtime>(window: &tauri::WebviewWindow<R>, profile: &Path, id: &str, url: &str, script: &str, done: impl FnOnce(Result<(), String>) + 'static) {
+    done(window.default_vbox().map_err(|e| e.to_string()).and_then(|host| open(&host, profile, id, url, script)));
 }
+
+/// La ventana de la app se movió: acá las páginas son parte de ella.
+pub fn window_moved() {}
 
 /// `host` es la caja donde está la interfaz.
 fn open(host: &gtk::Box, profile: &Path, id: &str, url: &str, script: &str) -> Result<(), String> {
@@ -182,12 +187,13 @@ fn context(dir: &Path) -> WebContext {
 
 /// Cambia lo que se inyecta, desde el próximo documento de la página (y de sus parientes, que
 /// comparten el script con ella).
-pub fn set_script(id: &str, script: &str) -> Result<(), String> {
+pub fn set_script(id: &str, script: &str, done: impl FnOnce(()) + 'static) -> Result<(), String> {
     with(id, |p| {
         if let Some(manager) = p.view.user_content_manager() {
             manager.remove_all_scripts();
             inject(&manager, script);
         }
+        done(());
     })
 }
 
@@ -334,13 +340,12 @@ fn mount(overlay: &gtk::Overlay, id: &str, view: WebView, family: &str) {
     // Un servidor de desarrollo con https se firma solo el certificado: en esta máquina se
     // acepta. Afuera, no: queda la página de error del motor.
     view.connect_load_failed_with_tls_errors(|view, url, certificate, _| {
-        let host = host_of(url);
-        let name = host.rsplit_once(':').map_or(host.as_str(), |(name, _)| name);
-        if !is_local(name) {
+        let name = name_of(url);
+        if !is_local(&name) {
             return false;
         }
         if let Some(context) = WebViewExt::context(view) {
-            context.allow_tls_certificate_for_host(certificate, name);
+            context.allow_tls_certificate_for_host(certificate, &name);
             view.load_uri(url);
         }
         true
@@ -403,11 +408,6 @@ fn decide(id: &str, decision: &webkit2gtk::PolicyDecision, kind: PolicyDecisionT
         }
         _ => false,
     }
-}
-
-/// Un esquema que no es de la web. Los de adentro de una página (`blob:`, `data:`) sí lo son.
-fn external(url: &str) -> bool {
-    !["http:", "https:", "about:", "blob:", "data:", "javascript:", "webkit:"].iter().any(|s| url.starts_with(s))
 }
 
 /// Una página abre otra (`window.open`, `target=_blank`).

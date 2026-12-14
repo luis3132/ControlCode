@@ -1,7 +1,7 @@
 /**
  * Dónde está una página nativa y qué se ve de ella.
  *
- * La página se dibuja por encima de la interfaz (ver `src-tauri/src/pages/linux.rs`), así que
+ * La página se dibuja por encima de la interfaz (ver `src-tauri/src/pages`), así que
  * la interfaz tiene que decirle tres cosas: el rectángulo del hueco que le dejó, la parte que
  * no está recortada (el canvas, un panel), y lo que la app tiene por encima de ese hueco —un
  * menú, un diálogo—, para que ahí no se pinte ni reciba el mouse.
@@ -36,6 +36,13 @@ export function placeOf(rect: Box, layoutWidth: number, zoom: number, clips: Box
     holes: visible ? covers.flatMap((c) => intersect(c, visible) ?? []).map(inside) : [],
     interactive,
   };
+}
+
+/** El lugar de una página de la que se muestra una foto: escondida y en su tamaño de siempre, sin
+ *  el zoom del canvas ni su posición. Así mover el canvas no la vuelve a maquetar con cada paso de
+ *  la rueda, y la foto sale nítida. */
+export function hiddenPlace(width: number, height: number, zoom: number): Place {
+  return { rect: { x: 0, y: 0, width, height }, zoom, visible: null, holes: [], interactive: false };
 }
 
 /** ¿Lo de encima la tapa (casi) entera? Es un diálogo con su fondo, y no un menú. */

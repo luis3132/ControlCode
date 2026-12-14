@@ -364,6 +364,7 @@ pub fn run() {
                 crate::ios::commands::window_closed(window.app_handle(), window.label());
             }
             tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_) => {
+                crate::pages::window_moved();
                 let _ = window.emit("cc-window-bounds-changed", ());
             }
             _ => {}

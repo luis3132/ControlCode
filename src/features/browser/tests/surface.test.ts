@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { intersect } from "@/shared/nativeSurface";
 
-import { isCovered, placeOf } from "../native/surface";
+import { hiddenPlace, isCovered, placeOf, samePlace } from "../native/surface";
 
 const box = (x: number, y: number, width: number, height: number) => ({ x, y, width, height });
 const screen = box(0, 0, 1000, 800);
@@ -29,6 +29,12 @@ describe("dónde va una página nativa", () => {
     expect(placeOf(box(0, 0, 10, 10), 10, 1, [screen], [], false).visible).toBeNull();
     expect(placeOf(box(2000, 0, 10, 10), 10, 1, [screen], [box(0, 0, 9999, 9999)], true)).toMatchObject({ visible: null, holes: [] });
     expect(intersect(box(0, 0, 10, 10), box(10, 0, 10, 10))).toBeNull();
+  });
+
+  /// En el canvas, mover o alejar no puede costarle nada a la que se muestra en foto.
+  it("la que se muestra en foto no se entera de que el canvas se movió", () => {
+    expect(hiddenPlace(400, 300, 1).visible).toBeNull();
+    expect(samePlace(hiddenPlace(400, 300, 1), hiddenPlace(400, 300, 1))).toBe(true);
   });
 
   it("distingue un diálogo de un menú", () => {

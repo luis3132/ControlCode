@@ -5,7 +5,7 @@ import type { PageShortcut } from "./native/ipc";
 
 /**
  * Los atajos de un navegador, con el teclado en su barra. Con el foco en la página los reconoce
- * el motor (ver `shortcut` en `pages/linux.rs`): son los mismos.
+ * el motor (ver `shortcut` en `pages/linux.rs` y `shortcut_of` en `pages/model.rs`): son los mismos.
  */
 export function pageShortcutOf(e: KeyChord): PageShortcut | null {
   const key = keyName(e).toLowerCase();

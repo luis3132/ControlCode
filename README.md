@@ -431,7 +431,7 @@ The distinct codes matter for agents: `3` means *start the app and retry*, while
 │  │                permission broker and rules        │
 │  ├─ explorer/     file tree, search, read and save   │
 │  ├─ scm/          git status, commits, branches, sync│
-│  ├─ pages/        native browser pages (Linux)       │
+│  ├─ pages/        native browser pages (not macOS)   │
 │  ├─ preview/      local proxy for the browser tabs   │
 │  ├─ skills/       symlinks, install, authoring       │
 │  ├─ marketplace/  registries, fetch + cache          │
@@ -557,7 +557,7 @@ src-tauri/src/
   database/       connection, schema and migrations, one query module per table
   explorer/       file tree, git marks, text search, reading and saving files
   scm/            source control through your own git
-  pages/          native browser pages, drawn over the window (Linux for now)
+  pages/          native browser pages, drawn over the window (WebKitGTK on Linux, WebView2 on Windows)
   preview/        the local proxy behind the browser tabs where there are no native pages
   ipc/            TCP server, protocol, CLI installer, MCP permission server, dispatcher
   marketplace/    skill registries (GitHub / local / skills.sh), fetching and caching
