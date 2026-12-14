@@ -222,18 +222,9 @@ function OtherSection({ account }: { account: AgentAccount }) {
   );
 }
 
-/** Todas las cuentas, una debajo de otra. Los datos viven en `usageStore`. */
-export function UsageBoard({ accounts, onLogin }: { accounts: AgentAccount[]; onLogin: (account: AgentAccount) => void }) {
-  return (
-    <div className="divide-y divide-gray-100 dark:divide-white/6">
-      {accounts.map((a) => (
-        <div key={a.id} data-account={a.id}>
-          {a.agentId === "claude-code" ? <ClaudeSection account={a} onLogin={() => onLogin(a)} />
-            : a.agentId === "codex" ? <CodexSection account={a} onLogin={() => onLogin(a)} />
-            : <OtherSection account={a} />}
-        </div>
-      ))}
-    </div>
-  );
+/** El uso de UNA cuenta: la que se tocó en la barra. Los datos viven en `usageStore`. */
+export function UsageCard({ account, onLogin }: { account: AgentAccount; onLogin: () => void }) {
+  if (account.agentId === "claude-code") return <ClaudeSection account={account} onLogin={onLogin} />;
+  if (account.agentId === "codex") return <CodexSection account={account} onLogin={onLogin} />;
+  return <OtherSection account={account} />;
 }
-

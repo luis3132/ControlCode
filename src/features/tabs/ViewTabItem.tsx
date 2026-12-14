@@ -1,13 +1,13 @@
 import { useTranslation } from "react-i18next";
 import { Button, DocumentIcon } from "neogestify-ui-components";
 
-import { BranchIcon, GlobeIcon, PhoneIcon } from "@/app/icons";
+import { BranchIcon, GlobeIcon, IphoneIcon, PhoneIcon } from "@/app/icons";
 import type { AgentPaint } from "@/features/browser/agentPaint";
 import { activeMark, TAB_ACTIVE, TAB_IDLE, TAB_SHELL } from "@/features/tabs/tabStyle";
 
 import type { ViewTab } from "./viewTabs";
 
-const ICON = { file: DocumentIcon, diff: BranchIcon, browser: GlobeIcon, android: PhoneIcon } as const;
+const ICON = { file: DocumentIcon, diff: BranchIcon, browser: GlobeIcon, android: PhoneIcon, ios: IphoneIcon } as const;
 
 /**
  * Una tab de archivo, diff o navegador en la barra de arriba.
@@ -44,7 +44,7 @@ export function ViewTabItem({
   const { t } = useTranslation();
   const Icon = ICON[view.kind];
   const dirty = view.kind === "file" && view.dirty;
-  const title = view.title || (view.kind === "browser" ? t("browser.newTab") : view.kind === "android" ? t("android.tab") : "");
+  const title = view.title || (view.kind === "browser" ? t("browser.newTab") : view.kind === "android" ? t("android.tab") : view.kind === "ios" ? t("ios.tab") : "");
 
   return (
     <div
@@ -55,7 +55,7 @@ export function ViewTabItem({
       onDoubleClick={onPin}
       // Click del medio cierra, como en cualquier navegador o editor.
       onAuxClick={(e) => { if (e.button === 1) { e.preventDefault(); onClose(); } }}
-      title={paintHint ?? (view.kind === "browser" ? view.url || title : view.kind === "android" ? title : view.kind === "file" ? view.path : `${view.root}/${view.path}`)}
+      title={paintHint ?? (view.kind === "browser" ? view.url || title : view.kind === "android" || view.kind === "ios" ? title : view.kind === "file" ? view.path : `${view.root}/${view.path}`)}
       className={`${TAB_SHELL} max-w-52 min-w-24 ${className}
         ${paint && !isActive ? paint.tint : ""}
         ${isActive ? TAB_ACTIVE : TAB_IDLE}`}
@@ -65,7 +65,9 @@ export function ViewTabItem({
       {paint && <span className={`absolute top-1.5 bottom-1.5 left-0 w-[3px] rounded-r ${paint.strip}`} />}
       {isActive && <span className={activeMark(groupFocused)} />}
 
-      <Icon className={`w-3.5 h-3.5 shrink-0 opacity-70 ${paint ? paint.ink : view.kind === "diff" ? "text-amber-500" : ""}`} />
+      {view.kind === "browser" && view.icon
+        ? <img src={view.icon} alt="" className="w-3.5 h-3.5 shrink-0 object-contain" />
+        : <Icon className={`w-3.5 h-3.5 shrink-0 opacity-70 ${paint ? paint.ink : view.kind === "diff" ? "text-amber-500" : ""}`} />}
       <span className={`flex-1 min-w-0 truncate text-xs ${view.transient ? "italic" : ""}`}>
         {title}
         {hint && <span className="not-italic text-[10px] text-gray-400 dark:text-white/30"> · {hint}</span>}

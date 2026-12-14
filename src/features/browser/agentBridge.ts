@@ -16,13 +16,11 @@ import { useViewTabsStore } from "@/features/tabs/viewStore";
 import { comparablePath, type BrowserView, type ViewOwner } from "@/features/tabs/viewTabs";
 
 import {
-  consoleForAgent, isFailed, mergeCookies, networkForAgent, requestRows, type CookieRow,
+  consoleForAgent, isFailed, mergeCookies, networkForAgent, requestRows, responseOf, type CookieRow,
 } from "./debugLog";
 import { keepUserFocus } from "./agentFocusGuard";
 import { debugLogOf, refreshProxyLog } from "./debugStore";
-import {
-  previewAddMock, previewClearMocks, previewCookies, previewListMocks, previewReadUpload, previewRequest, type Mock,
-} from "./ipc";
+import { previewReadUpload, previewRequest, type Mock } from "./ipc";
 import { detailForAgent, detailFromPage, detailFromProxy } from "./networkDetail";
 import type { AnnotatedCapture } from "./composeMessage";
 import {
@@ -30,6 +28,7 @@ import {
 } from "./markedView";
 import { batchById, batchesFor, consumeMarks, newMarkId, pendingCount, type SentBatch } from "./markStore";
 import type { PageChannel } from "./pageChannel";
+import type { Site } from "./site";
 import { browserToolPrefix } from "./tabMcp";
 import type { PageCommand, PickedElement, StorageArea } from "./protocol";
 import { clampViewport, presetById, VIEWPORT_PRESETS, type Viewport } from "./viewport";
@@ -47,7 +46,10 @@ export interface BrowserHost {
   setTouch: (on: boolean) => Promise<unknown>;
   touch: () => boolean;
   viewport: () => Viewport | null;
+  /** `null` si la página es nativa: no hay proxy. */
   proxyOrigin: () => string | null;
+  /** Cookies y respuestas simuladas. `null` si todavía no hay página. */
+  site: () => Site | null;
   /** El origen del servidor de verdad (`http://localhost:5173`). */
   targetOrigin: () => string | null;
   /** La URL que muestra la barra (la del servidor, no la del proxy). */
@@ -88,6 +90,13 @@ const lastUsed = new Map<string, string>();
  *  abrirla donde estaba en vez de contestarle "no tenés ningún navegador". */
 const lastUrl = new Map<string, string>();
 const hostWaiters = new Set<() => void>();
+
+const slotFor = (ownerId: string, cwd: string) => `${ownerId}\u0000${comparablePath(cwd)}`;
+
+/** La persona le dio esta pestaña a un agente: desde ahora es la que usa, aunque tenga otras. */
+export function preferBrowser(ownerId: string, cwd: string, viewId: string): void {
+  lastUsed.set(slotFor(ownerId, cwd), viewId);
+}
 
 /** ¿Esa tab tiene algo señalado (pendiente o recién mandado)? */
 function hasMarks(host: BrowserHost | undefined): boolean {
@@ -148,7 +157,7 @@ async function hostFor(
   const ofUser = request.op === "pick" || request.op === "marked";
   // Sin saber quién pide (un agente viejo, sin el dato), se sigue usando el de siempre.
   const browsers = owner && !ofUser ? inFolder.filter((v) => v.owner?.id === owner.id) : inFolder;
-  const slot = `${owner && !ofUser ? owner.id : "user"}\u0000${comparablePath(cwd)}`;
+  const slot = slotFor(owner && !ofUser ? owner.id : "user", cwd);
 
   if (browsers.length === 0) {
     // La tab del agente es suya y no se cierra sola; pero el usuario puede cerrarla, y
@@ -262,7 +271,7 @@ async function requestDetailText(host: BrowserHost, id: string): Promise<string>
   if (id.startsWith("g")) {
     const entry = log.requests.find((e) => `g${e.id}` === id);
     if (!entry) throw new Error(`No hay ningún pedido ${id}: pedí el listado de nuevo.`);
-    return detailForAgent(detailFromPage(entry));
+    return detailForAgent(detailFromPage(entry, responseOf(log.responses, entry)));
   }
   const origin = host.proxyOrigin();
   const seq = Number(id.replace(/^p/, ""));
@@ -370,7 +379,7 @@ async function execute(
       const loaded = await host.waitForLoad(mark, 20_000);
       const head = loaded
         ? `Loaded ${host.currentUrl()}`
-        : `The page did not report finishing the load within 20 s (${host.currentUrl()}). It may still be loading, or it may not be going through the Control Code proxy.`;
+        : `The page did not report finishing the load within 20 s (${host.currentUrl()}). It may still be loading.`;
       return head + await sideEffects(host, firstId, startedAt);
     }
     case "history": {
@@ -461,13 +470,12 @@ async function execute(
           path: str(request, "path"), maxAge: num(request, "max_age"),
         });
       } else if (action === "delete") {
-        await host.channel.run({ op: "cookies", action: "delete", name: required(request, "name"), path: str(request, "path") });
+        await host.site()?.deleteCookie(required(request, "name"), str(request, "path"));
       } else if (action !== "list") {
         throw new Error("action es list, set o delete.");
       }
       const page = await host.channel.run({ op: "cookies", action: "list" }) as { cookies: { name: string; value: string }[] };
-      const origin = host.proxyOrigin();
-      const report = origin ? await previewCookies(origin).catch(() => null) : null;
+      const report = await host.site()?.cookies().catch(() => null) ?? null;
       return cookieTable(mergeCookies(page.cookies, report));
     }
     case "storage": {
@@ -526,15 +534,15 @@ async function execute(
       );
     }
     case "mock": {
-      const origin = host.proxyOrigin();
-      if (!origin) throw new Error("No page is loaded yet, so there is no server whose responses could be faked.");
+      const mocks = host.site()?.mocks;
+      if (!mocks) throw new Error("No page is loaded yet, so there is no server whose responses could be faked.");
       const action = str(request, "action") ?? "add";
       if (action === "clear") {
-        const gone = await previewClearMocks(origin, str(request, "id"));
+        const gone = await mocks.clear(str(request, "id"));
         return gone > 0 ? `Removed ${gone} rule(s).` : "There were no rules to remove.";
       }
       if (action === "add") {
-        await previewAddMock(origin, {
+        await mocks.add({
           url: required(request, "url"),
           method: str(request, "method")?.toUpperCase() ?? null,
           status: num(request, "status") ?? 200,
@@ -546,7 +554,7 @@ async function execute(
       } else if (action !== "list") {
         throw new Error("action is add, list or clear.");
       }
-      return mocksText(await previewListMocks(origin));
+      return mocksText(await mocks.list());
     }
     case "describe": {
       // Con el mismo formato que lo que marca la persona: un modelo lee mejor seis líneas
@@ -618,6 +626,9 @@ export async function runBrowserRequest(
   owner: ViewOwner | null = null
 ): Promise<string> {
   const { host, opened } = await hostFor(cwd, request, owner);
+  if (request.op !== "navigate" && !host.currentUrl()) {
+    throw new Error("Your browser tab in this project is blank. Open a page in it with browser_navigate and the project URL.");
+  }
   // Una tab que se acaba de montar (restaurada, nunca mirada) todavía está cargando su
   // página: leerla ya diría "no hay página" cuando en un segundo la hay.
   if (request.op !== "navigate" && host.loadCount() === 0 && !(await host.waitForLoad(0, 15_000))) {

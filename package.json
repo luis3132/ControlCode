@@ -1,7 +1,7 @@
 {
   "name": "controlcode",
   "private": true,
-  "version": "2.1.0",
+  "version": "2.2.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -11,7 +11,8 @@
     "test:watch": "vitest",
     "tauri": "tauri",
     "app:build": "bun scripts/build.mjs",
-    "stage-cli": "bun scripts/stage-cli.mjs",
+    "stage-cli": "bun scripts/stage-cli.mjs && bun scripts/build-iphone-mirror.mjs",
+    "build:iphone-mirror": "bun scripts/build-iphone-mirror.mjs",
     "release": "bun scripts/release.mjs"
   },
   "dependencies": {

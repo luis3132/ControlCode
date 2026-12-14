@@ -35,6 +35,20 @@ pub fn run() {
             crate::android::commands::android_select,
             crate::android::commands::android_start_avd,
             crate::android::commands::android_stream,
+            crate::ios::commands::ios_status,
+            crate::ios::commands::ios_mirror_status,
+            crate::ios::commands::ios_boot,
+            crate::ios::commands::ios_shutdown,
+            crate::ios::commands::ios_button,
+            crate::ios::commands::ios_rotate,
+            crate::ios::commands::ios_orientation,
+            crate::ios::commands::ios_screenshot,
+            crate::ios::commands::ios_select,
+            crate::ios::commands::ios_reset,
+            crate::ios::commands::ios_attach,
+            crate::ios::commands::ios_place,
+            crate::ios::commands::ios_detach,
+            crate::ios::commands::ios_mark,
             // Terminal embebida (PTY)
             crate::terminal::pty_create,
             crate::terminal::pty_attach,
@@ -160,6 +174,23 @@ pub fn run() {
             crate::updates::update_restart,
             crate::forge::forge_create_release,
             // Tabs de navegador (proxy con selector de elementos)
+            crate::pages::pages_supported,
+            crate::pages::pages_reset,
+            crate::pages::pages_open,
+            crate::pages::pages_place,
+            crate::pages::pages_navigate,
+            crate::pages::pages_history,
+            crate::pages::pages_stop,
+            crate::pages::pages_focus,
+            crate::pages::pages_post,
+            crate::pages::pages_devtools,
+            crate::pages::pages_find,
+            crate::pages::pages_watch,
+            crate::pages::pages_capture,
+            crate::pages::pages_cookies,
+            crate::pages::pages_delete_cookies,
+            crate::pages::pages_script,
+            crate::pages::pages_close,
             crate::preview::preview_resolve,
             crate::preview::preview_network,
             crate::preview::preview_set_recording,
@@ -325,10 +356,15 @@ pub fn run() {
                 let _ = window.app_handle().emit("cc-workspace-changed", ());
                 // Su panel ya no va a pedir dejar de vigilar: se suelta acá.
                 crate::explorer::watch::forget_window(window.label());
+                // Ni las páginas de su navegador, que las cierren.
+                crate::pages::close_all(window.app_handle(), window.label());
                 // Sus terminales no van a pedir que las maten: se matan acá.
                 crate::terminal::kill_window_ptys_later(window.label().to_string());
+                // Ni a cerrar sus pantallas de iOS: un iPhone seguiría espejando para nadie.
+                crate::ios::commands::window_closed(window.app_handle(), window.label());
             }
             tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_) => {
+                crate::pages::window_moved();
                 let _ = window.emit("cc-window-bounds-changed", ());
             }
             _ => {}
@@ -395,6 +431,7 @@ pub fn run() {
                 crate::terminal::kill_all_sessions();
                 crate::runs::kill_all_tasks();
                 crate::chat::kill_all();
+                crate::ios::stop_all();
             }
             if let tauri::RunEvent::ExitRequested { api, .. } = event {
                 let windows = app_handle.webview_windows();

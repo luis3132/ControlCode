@@ -7,6 +7,7 @@ import "@xyflow/react/dist/base.css";
 
 import type { Placement } from "@/features/tabs/layout/layoutStore";
 import { useTabsStore } from "@/features/tabs/store";
+import { slotOf } from "@/features/tabs/browserPages";
 import { useViewTabsStore } from "@/features/tabs/viewStore";
 
 import { activePageOf, focusNode, placementKey, workspaceOf } from "./actions";
@@ -98,7 +99,7 @@ function PageFlow({ workspace, page, pages }: { workspace: string; page: CanvasP
   const [drafts, setDrafts] = useState<Record<string, { x?: number; y?: number; w?: number; h?: number }>>({});
   const [selection, setSelection] = useState<Set<string>>(new Set());
   const tabIds = useTabsStore((s) => s.tabs.map((t) => t.id).join("|"));
-  const viewIds = useViewTabsStore((s) => s.views.map((v) => v.id).join("|"));
+  const viewIds = useViewTabsStore((s) => [...new Set(s.views.map(slotOf))].join("|"));
 
   const inert = Math.abs(zoom - 1) > 0.01;
   const boxes = useMemo(
@@ -306,7 +307,7 @@ function ViewRequests({ workspace, page }: { workspace: string; page: CanvasPage
 function useWorkspaceSync(workspace: string) {
   useEffect(() => {
     let tabs = new Set(useTabsStore.getState().tabs.map((t) => t.id));
-    let views = new Set(useViewTabsStore.getState().views.map((v) => v.id));
+    let views = new Set(useViewTabsStore.getState().views.map(slotOf));
 
     const unsubTabs = useTabsStore.subscribe((state) => {
       if (!state.hydrated) return;
@@ -322,7 +323,7 @@ function useWorkspaceSync(workspace: string) {
       removeRefs(workspace, gone, "agent");
     });
     const unsubViews = useViewTabsStore.subscribe((state) => {
-      const now = new Set(state.views.map((v) => v.id));
+      const now = new Set(state.views.map(slotOf));
       const gone = [...views].filter((id) => !now.has(id));
       views = now;
       removeRefs(workspace, gone, "browser");

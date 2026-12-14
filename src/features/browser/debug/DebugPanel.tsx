@@ -8,6 +8,8 @@ import { useDebugStore } from "../debugStore";
 import type { PageChannel } from "../pageChannel";
 import { ConsoleView } from "./ConsoleView";
 import { NetworkView } from "./NetworkView";
+import type { Site } from "../site";
+import { TextAction } from "./parts";
 import { PerformanceView } from "./PerformanceView";
 import { StorageView } from "./StorageView";
 
@@ -24,9 +26,10 @@ export const MIN_PANEL = 140;
  * y seguir haciéndolo con el panel en otra pestaña sería trabajo que nadie ve. La consola
  * no pierde nada por eso — se registra siempre, esté o no abierta.
  */
-export function DebugPanel({ viewId, channel, proxyOrigin, targetOrigin, docId, tab, onTab, height, onHeight, onClose }: {
+export function DebugPanel({ viewId, channel, site, proxyOrigin, targetOrigin, docId, tab, onTab, height, onHeight, onInspect, onClose }: {
   viewId: string;
   channel: PageChannel;
+  site: Site | null;
   proxyOrigin: string | null;
   targetOrigin: string | null;
   docId: string | null;
@@ -34,6 +37,8 @@ export function DebugPanel({ viewId, channel, proxyOrigin, targetOrigin, docId, 
   onTab: (tab: DebugTab) => void;
   height: number;
   onHeight: (height: number) => void;
+  /** Abre las herramientas del motor, donde las hay. */
+  onInspect?: () => void;
   onClose: () => void;
 }) {
   const { t } = useTranslation();
@@ -69,7 +74,7 @@ export function DebugPanel({ viewId, channel, proxyOrigin, targetOrigin, docId, 
       border-t border-gray-300 dark:border-white/10">
       <div role="separator" aria-orientation="horizontal" onPointerDown={startResize}
         className="absolute -top-1 inset-x-0 h-2 z-10 cursor-ns-resize touch-none hover:bg-accent-500/30" />
-      {dragging && <div className="fixed inset-0 z-50" style={{ cursor: "ns-resize" }} />}
+      {dragging && <div data-drag-shield className="fixed inset-0 z-50" style={{ cursor: "ns-resize" }} />}
 
       <div role="tablist" className="flex items-center gap-0.5 h-8 shrink-0 px-1.5 border-b border-gray-200 dark:border-white/7">
         {TABS.map((id) => (
@@ -98,6 +103,9 @@ export function DebugPanel({ viewId, channel, proxyOrigin, targetOrigin, docId, 
           </Button>
         ))}
         <div className="flex-1" />
+        {onInspect && (
+          <TextAction onClick={onInspect}>{t("browser.debug.inspect")} <span className="opacity-50">F12</span></TextAction>
+        )}
         <Button variant="icon" onClick={onClose} aria-label={t("btn.close")}
           className="cc-t flex items-center justify-center w-6 h-6 p-0 rounded-md
             text-gray-400 dark:text-white/35 hover:text-gray-800 dark:hover:text-white hover:bg-gray-200 dark:hover:bg-white/10">
@@ -108,7 +116,7 @@ export function DebugPanel({ viewId, channel, proxyOrigin, targetOrigin, docId, 
       <div className="flex-1 min-h-0">
         {tab === "console" && <ConsoleView viewId={viewId} channel={channel} />}
         {tab === "network" && <NetworkView viewId={viewId} proxyOrigin={proxyOrigin} targetOrigin={targetOrigin} />}
-        {tab === "storage" && <StorageView channel={channel} proxyOrigin={proxyOrigin} docId={docId} />}
+        {tab === "storage" && <StorageView channel={channel} site={site} docId={docId} />}
         {tab === "performance" && <PerformanceView channel={channel} docId={docId} />}
       </div>
     </div>

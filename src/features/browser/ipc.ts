@@ -26,8 +26,11 @@ export async function previewCapture(): Promise<ArrayBuffer> {
 /** Guarda una captura en la carpeta temporal y devuelve su ruta. Va cruda, no como JSON. */
 export const previewSaveCapture = (png: Uint8Array, tag?: string) =>
   // `tag` va por cabecera y no en el cuerpo: el cuerpo es el PNG crudo. Termina en el
-  // nombre del archivo, para que se vea de quién es la foto sin abrirla.
-  invoke<string>("preview_save_capture", png, tag ? { headers: { "x-controlcode-tag": tag } } : undefined);
+  // nombre del archivo, para que se vea de quién es la foto sin abrirla. Solo ASCII: una
+  // cabecera con otra cosa ni sale, y el nombre de una tab lleva acentos y rayas.
+  invoke<string>("preview_save_capture", png, tag ? { headers: { "x-controlcode-tag": asciiTag(tag) } } : undefined);
+
+export const asciiTag = (tag: string) => tag.normalize("NFD").replace(/\p{M}/gu, "").replace(/[^\x20-\x7e]+/g, "-");
 
 /** Un archivo del disco, listo para ponerlo en un `<input type=file>` de la página. */
 export interface UploadFile {

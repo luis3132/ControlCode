@@ -59,21 +59,6 @@ export function DotsIcon({ className }: IconProps) {
 }
 
 /**
- * El anillo de "corriendo": un arco sobre una pista tenue.
- *
- * No gira. Una animación por cada agente en un panel con varios es ruido constante en la
- * periferia de la vista, y acá el estado se lee de un vistazo sin necesidad de moverse.
- */
-export function RunningIcon({ className }: IconProps) {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" strokeWidth={2.6} strokeLinecap="round" className={className}>
-      <circle cx="12" cy="12" r="9" stroke="currentColor" opacity={0.25} />
-      <path d="M12 3a9 9 0 019 9" stroke="currentColor" />
-    </svg>
-  );
-}
-
-/**
  * Carpeta abierta: la que está desplegada en el explorador.
  *
  * Va acá porque la librería solo trae la cerrada. Y a diferencia del resto de este
@@ -117,6 +102,36 @@ export function PhoneIcon({ className }: IconProps) {
     <svg {...BASE} className={className}>
       <rect x="6.5" y="2.5" width="11" height="19" rx="2.5" />
       <path d="M10.5 18.5h3" />
+    </svg>
+  );
+}
+
+/** Un iPhone: el mismo teléfono, con la isla arriba. */
+export function IphoneIcon({ className }: IconProps) {
+  return (
+    <svg {...BASE} className={className}>
+      <rect x="6.5" y="2.5" width="11" height="19" rx="3" />
+      <path d="M10.75 5.5h2.5" />
+    </svg>
+  );
+}
+
+/** Cámara: sacar una captura. */
+export function CameraIcon({ className }: IconProps) {
+  return (
+    <svg {...BASE} className={className}>
+      <path d="M4 8.5h3.5L9 6h6l1.5 2.5H20a1 1 0 011 1V18a1 1 0 01-1 1H4a1 1 0 01-1-1V9.5a1 1 0 011-1z" />
+      <circle cx="12" cy="13.5" r="3.2" />
+    </svg>
+  );
+}
+
+/** Candado: bloquear el teléfono. */
+export function LockIcon({ className }: IconProps) {
+  return (
+    <svg {...BASE} className={className}>
+      <rect x="5.5" y="10.5" width="13" height="9.5" rx="2" />
+      <path d="M8.5 10.5V8a3.5 3.5 0 017 0v2.5" />
     </svg>
   );
 }

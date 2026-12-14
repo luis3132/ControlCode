@@ -1,5 +1,8 @@
 import type { ReactNode } from "react";
+import { useTranslation } from "react-i18next";
 import { Button, SearchIcon, Tooltip } from "neogestify-ui-components";
+
+import { usePreserveLog } from "../debugStore";
 
 /** La fila de controles de arriba de cada pestaña del panel. */
 export function PanelToolbar({ children }: { children: ReactNode }) {
@@ -32,6 +35,20 @@ export function FilterChip({ active, onClick, children, tone }: {
     >
       {children}
     </Button>
+  );
+}
+
+/** Que el panel siga mostrando lo de las direcciones anteriores. Apagado, cada dirección
+ *  empieza de cero, como en las herramientas de cualquier navegador. */
+export function PreserveLog() {
+  const { t } = useTranslation();
+  const { on, toggle } = usePreserveLog();
+  return (
+    <label title={t("browser.debug.preserveHint")}
+      className="flex items-center gap-1.5 shrink-0 cursor-pointer text-[11px] text-gray-600 dark:text-white/55">
+      <input type="checkbox" checked={on} onChange={toggle} className="w-3 h-3 accent-accent-600" />
+      {t("browser.debug.preserve")}
+    </label>
   );
 }
 

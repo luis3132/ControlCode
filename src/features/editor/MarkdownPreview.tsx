@@ -83,7 +83,7 @@ export default function MarkdownPreview({ source, path, cwd }: { source: string;
     if (link.kind === "anchor") scrollTo(link.id);
     else if (link.kind === "file") views.openFile(cwd, link.path);
     else if (link.kind === "url") {
-      if (isLocalUrl(link.url)) views.openBrowser(cwd, link.url);
+      if (isLocalUrl(link.url)) views.openLink(cwd, link.url);
       else openUrl(link.url).catch(console.error);
     }
   }, [path, cwd, scrollTo]);

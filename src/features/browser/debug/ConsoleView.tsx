@@ -2,15 +2,15 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { TrashIcon } from "neogestify-ui-components";
 
-import { appendBatch, clearConsole, EMPTY_LOG, formatClock, type DocMark, type LoggedConsole } from "../debugLog";
-import { useDebugStore } from "../debugStore";
+import { appendBatch, clearConsole, formatClock, groupRepeats, type ConsoleGroup, type DocMark, type LoggedConsole } from "../debugLog";
+import { useDebugStore, useShownLog } from "../debugStore";
 import type { PageChannel } from "../pageChannel";
 import type { ConsoleEntry } from "../protocol";
-import { Empty, FilterChip, IconAction, PanelToolbar, SearchField } from "./parts";
+import { Empty, FilterChip, IconAction, PanelToolbar, PreserveLog, SearchField } from "./parts";
 
 type Level = "all" | "errors" | "warnings" | "logs";
 
-type Row = { id: number; doc: DocMark; entry?: undefined } | { id: number; entry: LoggedConsole; doc?: undefined };
+type Row = { id: number; doc: DocMark; group?: undefined } | { id: number; group: ConsoleGroup; doc?: undefined };
 
 /** Más que esto en el DOM a la vez vuelve lento al panel, y nadie lee 2000 líneas seguidas. */
 const SHOWN = 600;
@@ -39,12 +39,13 @@ function showValue(value: unknown): string {
 }
 
 /**
- * La consola de la página. Sobrevive a las recargas —cada carga es un separador— porque
- * el error que importa suele ser el de justo antes de un redirect.
+ * La consola de la página: lo de la dirección en la que está. Con "Conservar el registro" sigue
+ * lo de las anteriores, cada una con su separador — el error que importa suele ser el de justo
+ * antes de un redirect.
  */
 export function ConsoleView({ viewId, channel }: { viewId: string; channel: PageChannel }) {
   const { t } = useTranslation();
-  const log = useDebugStore((s) => s.logs[viewId] ?? EMPTY_LOG);
+  const log = useShownLog(viewId);
   const apply = useDebugStore((s) => s.apply);
   const [level, setLevel] = useState<Level>("all");
   const [query, setQuery] = useState("");
@@ -69,17 +70,18 @@ export function ConsoleView({ viewId, channel }: { viewId: string; channel: Page
     const needle = query.trim().toLowerCase();
     const entries = log.console.filter((e) => matches(e, level)
       && (!needle || e.text.toLowerCase().includes(needle) || (e.source ?? "").toLowerCase().includes(needle)));
-    const shown = entries.slice(-SHOWN);
-    const first = shown[0]?.id ?? Number.POSITIVE_INFINITY;
+    const groups = groupRepeats(entries);
+    const shown = groups.slice(-SHOWN);
+    const first = shown[0]?.entry.id ?? Number.POSITIVE_INFINITY;
     // De las cargas anteriores al primer mensaje que se ve, solo la última: dice en qué
     // página se logueó sin arrastrar separadores de recargas cuyos mensajes quedaron afuera.
     const before = log.docs.filter((d) => d.id < first);
     const docs = [...before.slice(-1), ...log.docs.filter((d) => d.id > first)];
     return {
-      hidden: entries.length - shown.length,
+      hidden: groups.slice(0, groups.length - shown.length).reduce((n, g) => n + g.count, 0),
       rows: [
         ...docs.map((d): Row => ({ id: d.id, doc: d })),
-        ...shown.map((e): Row => ({ id: e.id, entry: e })),
+        ...shown.map((g): Row => ({ id: g.entry.id, group: g })),
       ].sort((a, b) => a.id - b.id),
     };
   }, [log.console, log.docs, level, query]);
@@ -116,6 +118,9 @@ export function ConsoleView({ viewId, channel }: { viewId: string; channel: Page
   return (
     <div className="flex flex-col h-full min-h-0">
       <PanelToolbar>
+        <IconAction label={t("browser.debug.console.clear")} onClick={() => apply(viewId, clearConsole)}>
+          <TrashIcon className="w-3.5 h-3.5" />
+        </IconAction>
         <FilterChip active={level === "all"} onClick={() => setLevel("all")}>{t("browser.debug.console.all")}</FilterChip>
         <FilterChip active={level === "errors"} onClick={() => setLevel("errors")} tone="error">
           {t("browser.debug.console.errors")} {counts.errors > 0 && <span>{counts.errors}</span>}
@@ -125,10 +130,8 @@ export function ConsoleView({ viewId, channel }: { viewId: string; channel: Page
         </FilterChip>
         <FilterChip active={level === "logs"} onClick={() => setLevel("logs")}>{t("browser.debug.console.logs")}</FilterChip>
         <div className="flex-1" />
+        <PreserveLog />
         <SearchField value={query} onChange={setQuery} placeholder={t("browser.debug.filter")} />
-        <IconAction label={t("browser.debug.console.clear")} onClick={() => apply(viewId, clearConsole)}>
-          <TrashIcon className="w-3.5 h-3.5" />
-        </IconAction>
       </PanelToolbar>
 
       <div
@@ -152,11 +155,11 @@ export function ConsoleView({ viewId, channel }: { viewId: string; channel: Page
               <div key={`d${row.id}`} className="flex items-center gap-2 px-3 pt-2 pb-1 text-[10.5px] text-gray-400 dark:text-white/30">
                 <span className="h-px w-3 bg-current opacity-50" />
                 <span className="shrink-0 tabular-nums">{formatClock(row.doc.at)}</span>
-                <span className="truncate">{t("browser.debug.console.loaded", { url: row.doc.url })}</span>
+                <span className="truncate">{t(row.doc.soft ? "browser.debug.console.moved" : "browser.debug.console.loaded", { url: row.doc.url })}</span>
                 <span className="h-px flex-1 bg-current opacity-30" />
               </div>
-            ) : row.entry && (
-              <ConsoleRow key={row.id} entry={row.entry} open={open.has(row.id)}
+            ) : row.group && (
+              <ConsoleRow key={row.id} entry={row.group.entry} count={row.group.count} open={open.has(row.id)}
                 onToggle={() => setOpen((prev) => {
                   const next = new Set(prev);
                   if (next.has(row.id)) next.delete(row.id);
@@ -199,7 +202,7 @@ export function ConsoleView({ viewId, channel }: { viewId: string; channel: Page
   );
 }
 
-function ConsoleRow({ entry, open, onToggle }: { entry: LoggedConsole; open: boolean; onToggle: () => void }) {
+function ConsoleRow({ entry, count, open, onToggle }: { entry: LoggedConsole; count: number; open: boolean; onToggle: () => void }) {
   // Lo que devolvió una evaluación se muestra entero: se pidió justamente para leerlo.
   const clamps = entry.kind !== "result";
   const long = clamps && (entry.text.length > 240 || entry.text.includes("\n") || !!entry.stack);
@@ -212,6 +215,12 @@ function ConsoleRow({ entry, open, onToggle }: { entry: LoggedConsole; open: boo
     >
       <span className={`self-stretch w-[3px] shrink-0 ${MARK[entry.level] ?? ""}`} />
       <span className="shrink-0 pt-px text-[10px] tabular-nums text-gray-400 dark:text-white/25">{formatClock(entry.at)}</span>
+      {count > 1 && (
+        <span className={`shrink-0 mt-[2px] min-w-4 h-3.5 px-1 rounded-full text-[9.5px] font-bold leading-3.5 text-center tabular-nums text-white
+          ${entry.level === "error" ? "bg-red-500" : entry.level === "warn" ? "bg-amber-500" : "bg-gray-400 dark:bg-white/30"}`}>
+          {count}
+        </span>
+      )}
       <span className={`flex-1 min-w-0 whitespace-pre-wrap break-words ${open || !clamps ? "" : "line-clamp-3"}`}>
         {prefix}{entry.text}
         {open && entry.stack && (

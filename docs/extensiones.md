@@ -204,7 +204,7 @@ El agente las ve como `mcp__db-manager__query`. Los nombres solo tienen que ser 
 ```
 
 - `tab`: un view tab nuevo (`kind: "extension"` en `src/features/tabs/viewTabs.ts`), al lado de archivos, diffs y navegadores.
-- `sidebar`: una sección en la barra lateral, como el explorador o Cambios.
+- `sidebar`: un panel lateral con su botón, como el explorador o Cambios. **La base ya está hecha** (`src/app/activities`): todos los botones de las barras son "actividades" que se registran con `registerActivity` —las de la app también—, y la persona lleva cada uno a la barra que quiera (izquierda, derecha, arriba o abajo). La extensión solo propone su barra de fábrica en `zone`; el lugar elegido se recuerda por `id` (`<editor>.<extensión>.<vista>`), incluso mientras está desactivada. Falta el `Panel` genérico que monte el iframe de la vista.
 - `panel`: abajo, al lado de las terminales.
 - `canvas`: un tipo de nodo que se puede poner en las páginas del canvas.
 - `statusbar`: un item chico (alto fijo) en la barra de estado.

@@ -4,6 +4,7 @@ import ReactDOM from "react-dom/client";
 import { ThemeProvider, ToastProvider } from "neogestify-ui-components";
 import App from "@/app/App";
 import { loadAgentRegistry } from "@/features/agents/registry";
+import { initNativePages } from "@/features/browser/native/ipc";
 import { useTerminalPrefsStore } from "@/features/terminal/prefsStore";
 import { renderingInfo } from "@/shared/ipc/settings";
 import { installWheelScrollX } from "@/shared/wheelScrollX";
@@ -50,7 +51,10 @@ const rendering = renderingInfo()
   .then((info) => useTerminalPrefsStore.getState().setCompositing(info.activeNow))
   .catch(() => {});
 
-Promise.all([loadAgentRegistry(), terminalFont, rendering]).then(() => {
+// Si el navegador usa páginas nativas o el proxy se decide una vez, antes de mostrar ninguna.
+const nativePages = initNativePages().catch(console.error);
+
+Promise.all([loadAgentRegistry(), terminalFont, rendering, nativePages]).then(() => {
   ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
     <ThemeProvider>
       {/* Los avisos efímeros de la app ("se creó", "se exportó"). Abajo al centro: la

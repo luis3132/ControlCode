@@ -1,41 +1,54 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { openUrl } from "@tauri-apps/plugin-opener";
-import { Alert, ArrowLeftIcon, ArrowRightIcon, Button, CloseIcon, TextArea, TrashIcon } from "neogestify-ui-components";
+import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
+import { Alert, ArrowLeftIcon, ArrowRightIcon, Button, CloseIcon } from "neogestify-ui-components";
 
-import {
-  BugIcon, DevicesIcon, DotsIcon, ExternalIcon, GlobeIcon, PenIcon, PickIcon, RefreshIcon, SendIcon,
-} from "@/app/icons";
+import { BugIcon, DevicesIcon, DotsIcon, ExternalIcon, PenIcon, PickIcon, RefreshIcon, SendIcon } from "@/app/icons";
+import { pagesOf, slotOf } from "@/features/tabs/browserPages";
 import { activateItem, globalActiveItem } from "@/features/tabs/layout/layoutStore";
 import { viewKey } from "@/features/tabs/layout/layoutTree";
 import { useTabsStore } from "@/features/tabs/store";
 import { useViewTabsStore } from "@/features/tabs/viewStore";
-import { normalizeUrl, type BrowserView } from "@/features/tabs/viewTabs";
+import { addressToUrl, normalizeUrl, type BrowserView } from "@/features/tabs/viewTabs";
 import { pasteIntoTab } from "@/features/terminal/terminalRegistry";
 
 import pickerScript from "./picker.ts?script";
 import runtimeScript from "./page/runtime.ts?script";
 import { registerBrowserHost } from "./agentBridge";
+import { agentIsActing } from "./agentFocusGuard";
 import { newMarkId, rememberMarks } from "./markStore";
 import { highlightAgent } from "./agentHighlight";
-import { AgentPicker } from "./AgentPicker";
 import { AnnotationBar, AnnotationCanvas, renderAnnotated, useAnnotationSession } from "./annotate/Annotator";
 import { canvasToPng, freezePage, thumbnail, type FrozenPage } from "./annotate/capture";
+import { BrowserStrip, openPageBeside } from "./BrowserStrip";
+import { Composer, type PendingCapture } from "./Composer";
 import { composePickMessage, toTargetUrl, type AnnotatedCapture } from "./composeMessage";
 import { composePointer } from "./markedView";
 import { browserToolPrefix, hasBrowserMcp } from "./tabMcp";
 import { DebugPanel, MIN_PANEL, type DebugTab } from "./debug/DebugPanel";
-import { appendBatch, clearNetwork, currentCounts, EMPTY_LOG, startDocument } from "./debugLog";
+import { addResponse, appendBatch, changeRoute, clearNetwork, currentCounts, EMPTY_LOG, startDocument } from "./debugLog";
 import { useDebugStore } from "./debugStore";
 import { DeviceBar } from "./DeviceBar";
-import { previewDetectServers, previewResolve, previewSaveCapture, previewSetRecording, type PreviewTarget } from "./ipc";
+import { FindBar } from "./FindBar";
+import { previewResolve, previewSaveCapture, previewSetRecording, type PreviewTarget } from "./ipc";
+import {
+  capturePage, focusPage, nativePages, navigatePage, onPageEvent, pageDevtools, pageHistory, postToPage, stopPage,
+  type PageEvent, type PageShortcut,
+} from "./native/ipc";
+import { countNativeMock, forgetPage, recordNetwork, scriptFor } from "./native/pageScript";
+import { NativePage } from "./native/NativePage";
+import { OwnerButton, useAgentsOf } from "./OwnerButton";
 import { PageChannel } from "./pageChannel";
-import { isPageMessage, type AppMessage, type PickedElement, type SimpleAppMessage } from "./protocol";
+import { nextZoom, pageShortcutOf } from "./pageShortcuts";
+import { setPageLoading, usePageLoading } from "./pageStatus";
+import { isPageMessage, type AppMessage, type PageMessage, type PickedElement, type SimpleAppMessage } from "./protocol";
 import { ResponsiveStage } from "./ResponsiveStage";
+import { nativeSite, proxySite } from "./site";
+import { StartPage } from "./StartPage";
 import { ActionButton, ToolbarSeparator, ToolButton } from "./toolbarButtons";
 import { presetById, type Viewport } from "./viewport";
 
-/** Lo que el proxy inyecta en cada página: el selector y el runtime (control del agente y
+/** Lo que se inyecta en cada página: el selector y el runtime (control del agente y
  *  captura de debug). Dos scripts sueltos en un solo archivo, así es un único pedido. */
 const INJECTED = `${pickerScript}\n;${runtimeScript}`;
 
@@ -57,57 +70,78 @@ function savedPanelHeight(): number {
   }
 }
 
-/** Una captura anotada que espera en el mensaje. */
-interface PendingCapture extends AnnotatedCapture {
-  thumb: string;
-}
-
 /** La captura como le sirve al agente: id, ruta y página, sin lo que es de la interfaz. */
 const bare = (c: PendingCapture): AnnotatedCapture => ({ id: c.id, path: c.path, url: c.url });
 
+/** Algo que la página pide o avisa, en una franja arriba de ella. */
+type Notice =
+  | { kind: "external"; url: string }
+  | { kind: "download"; path: string; ok: boolean }
+  | { kind: "crashed" };
+
+/** ¿Las dos direcciones son del mismo sitio? */
+function sameSite(a: string, b: string): boolean {
+  try {
+    return new URL(a).host === new URL(b).host;
+  } catch {
+    return false;
+  }
+}
+
 /**
- * Un navegador en una tab, para probar el proyecto al lado del agente que lo construye.
+ * Una página del navegador, con su barra.
  *
- * La página se carga a través de un proxy local (ver `src-tauri/src/preview`) que le
- * agrega el selector de elementos. Con él se marcan partes de la página —un botón, una
- * tarjeta— y se le mandan a un agente con una nota: lo que llega es lo que el agente
- * necesita para encontrarlo en el código (componente, selector, HTML).
+ * Donde se puede, la página es **nativa** (ver `src-tauri/src/pages`): una vista del motor del
+ * sistema, con su origen, sus cookies y su historia, como en cualquier navegador. Donde todavía
+ * no, va en un `<iframe>` a través de un proxy local (ver `src-tauri/src/preview`). Las dos hablan
+ * el mismo protocolo, así que de acá para afuera —el panel de debug, los agentes— da lo mismo.
  *
- * Y cuando lo que hay que mostrar es cómo se VE, se anota encima: la página se congela en
- * una foto, se dibuja sobre ella, y la foto con los dibujos va en el mismo mensaje.
+ * Con el selector se marcan partes de la página —un botón, una tarjeta— y se le mandan a un
+ * agente con una nota: lo que llega es lo que el agente necesita para encontrarlo en el código
+ * (componente, selector, HTML). Y cuando lo que hay que mostrar es cómo se VE, se anota encima:
+ * la página se congela en una foto, se dibuja sobre ella, y va en el mismo mensaje.
  */
 /** `active`: tiene el foco (recibe el teclado). `shown`: se ve, con foco o sin él (con la
  *  pantalla dividida se ven varias). Lo que pausa el trabajo de fondo es no verse. */
 export function BrowserTab({ view, active, shown = active }: { view: BrowserView; active: boolean; shown?: boolean }) {
   const { t } = useTranslation();
   const updateView = useViewTabsStore((s) => s.updateView);
-  const tabs = useTabsStore((s) => s.tabs);
   const activeTabId = useTabsStore((s) => s.activeTabId);
   const activateTab = useTabsStore((s) => s.activateTab);
   // Solo agentes: a una terminal `bash` no se le manda lo que marcaste — no lo lee nadie,
   // se pegaría como texto en un prompt de shell.
-  const agents = useMemo(
-    () => tabs.filter((tab) => tab.cwd === view.cwd && tab.agentId !== "bash"),
-    [tabs, view.cwd]
-  );
+  const agents = useAgentsOf(view.cwd);
+  const native = nativePages();
+  const loading = usePageLoading(view.id);
 
   const [address, setAddress] = useState(view.url);
   const [target, setTarget] = useState<PreviewTarget | null>(null);
+  /** Con qué dirección se abrió la página nativa. Después navega sola. */
+  const [firstUrl, setFirstUrl] = useState<string | null>(null);
+  const hasPage = native ? firstUrl !== null : target !== null;
+  const [trail, setTrail] = useState({ back: !native, forward: !native });
+  const [progress, setProgress] = useState(0);
+  const [notice, setNotice] = useState<Notice | null>(null);
+  /** Sube cada vez que se pide buscar; `null`, la barra de buscar está cerrada. */
+  const [finding, setFinding] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [picking, setPicking] = useState(false);
   const [picks, setPicks] = useState<PickedElement[]>([]);
   const [captures, setCaptures] = useState<PendingCapture[]>([]);
   const [composerOpen, setComposerOpen] = useState(false);
   const [note, setNote] = useState("");
-  const [agentId, setAgentId] = useState<string | null>(activeTabId);
+  const [agentId, setAgentId] = useState<string | null>(view.owner?.id ?? activeTabId);
   const [sent, setSent] = useState<{ tabId: string; title: string } | null>(null);
-  const [servers, setServers] = useState<string[] | null>(null);
   const [viewport, setViewportState] = useState<Viewport | null>(view.viewport ?? null);
   const [touch, setTouchState] = useState(view.touch ?? false);
   const [debugOpen, setDebugOpen] = useState(false);
   /** Lo lee un agente o un mensaje de la página, por fuera del render. */
   const debugOpenRef = useRef(false);
   debugOpenRef.current = debugOpen;
+  const pickingRef = useRef(picking);
+  pickingRef.current = picking;
+  const shownRef = useRef(shown);
+  shownRef.current = shown;
   const [debugTab, setDebugTab] = useState<DebugTab>("console");
   const [debugHeight, setDebugHeight] = useState(savedPanelHeight);
   const [docId, setDocId] = useState<string | null>(null);
@@ -132,6 +166,8 @@ export function BrowserTab({ view, active, shown = active }: { view: BrowserView
   /** Cada documento que cargó con el runtime, y si ya llegó a DOMContentLoaded. */
   const doc = useRef<{ id: string | null; count: number; ready: boolean }>({ id: null, count: 0, ready: false });
   const loadWaiters = useRef(new Set<() => void>());
+  /** Ver `onNativeEvent`: el fin de una carga que no trajo documento. */
+  const loadEnd = useRef(0);
   /** Lo señalado, para que un agente lo lea sin esperar a un render. */
   const marksRef = useRef<{ picks: PickedElement[]; captures: PendingCapture[]; note: string }>({ picks: [], captures: [], note: "" });
 
@@ -140,12 +176,30 @@ export function BrowserTab({ view, active, shown = active }: { view: BrowserView
   /** Un agente está esperando que señales algo: lo dice la barra. */
   const [agentAsking, setAgentAsking] = useState(false);
 
-  const channel = useMemo(() => new PageChannel(() => (
-    targetRef.current ? { window: iframe.current?.contentWindow ?? null, origin: targetRef.current.proxyOrigin } : null
-  )), []);
+  const openRef = useRef(false);
+  openRef.current = firstUrl !== null;
+  /** Cómo hablarle a la página que hay ahora. */
+  const sender = useCallback((): ((message: AppMessage) => void) | null => {
+    if (native) return openRef.current ? (message) => { postToPage(view.id, message).catch(() => undefined); } : null;
+    const origin = targetRef.current?.proxyOrigin;
+    const page = iframe.current?.contentWindow;
+    return origin && page ? (message) => page.postMessage(message, origin) : null;
+  }, [native, view.id]);
+  const channel = useMemo(() => new PageChannel(sender), [sender]);
+
+  const proxyOrigin = target?.proxyOrigin ?? null;
+  const site = useMemo(() => {
+    if (native) return nativeSite(view.id, () => shownUrl.current, INJECTED, channel);
+    return proxyOrigin ? proxySite(proxyOrigin, channel) : null;
+  }, [native, view.id, channel, proxyOrigin]);
+  const siteRef = useRef(site);
+  siteRef.current = site;
 
   useEffect(() => () => {
+    clearTimeout(loadEnd.current);
     channel.dispose();
+    setPageLoading(view.id, false);
+    forgetPage(view.id);
     useDebugStore.getState().drop(view.id);
   }, [channel, view.id]);
 
@@ -162,10 +216,7 @@ export function BrowserTab({ view, active, shown = active }: { view: BrowserView
     return () => observer.disconnect();
   }, []);
 
-  const postToPage = useCallback((type: SimpleAppMessage["type"]) => {
-    if (!target) return;
-    iframe.current?.contentWindow?.postMessage({ source: "controlcode", type } satisfies AppMessage, target.proxyOrigin);
-  }, [target]);
+  const tellPage = useCallback((type: SimpleAppMessage["type"]) => sender()?.({ source: "controlcode", type }), [sender]);
 
   // La red se anota solo con el panel de debug abierto, en el proxy y en la página: guardar
   // cabeceras y cuerpos de cada módulo que sirve un servidor de desarrollo es memoria y
@@ -173,24 +224,24 @@ export function BrowserTab({ view, active, shown = active }: { view: BrowserView
   // en las DevTools de un navegador.
   // Atado al origen del proxy y no al objeto `target`, que cambia con cada navegación desde
   // la barra: si no, cada una apagaría y volvería a prender el registro, y lo soltaría.
-  const recordingOrigin = target?.proxyOrigin ?? null;
   useEffect(() => {
-    if (!recordingOrigin) return;
-    previewSetRecording(recordingOrigin, view.id, debugOpen).catch(() => undefined);
-    const message: SimpleAppMessage = { source: "controlcode", type: debugOpen ? "net:on" : "net:off" };
-    iframe.current?.contentWindow?.postMessage(message, recordingOrigin);
+    if (!hasPage) return;
+    if (proxyOrigin) previewSetRecording(proxyOrigin, view.id, debugOpen).catch(() => undefined);
+    if (native) recordNetwork(view.id, INJECTED, debugOpen).catch(() => undefined);
+    tellPage(debugOpen ? "net:on" : "net:off");
     if (!debugOpen) useDebugStore.getState().apply(view.id, clearNetwork);
     // Al cambiar de sitio o cerrar la tab, este deja de mirar el anterior.
     return () => {
-      if (debugOpen) previewSetRecording(recordingOrigin, view.id, false).catch(() => undefined);
+      if (debugOpen && proxyOrigin) previewSetRecording(proxyOrigin, view.id, false).catch(() => undefined);
     };
-  }, [debugOpen, recordingOrigin, view.id]);
+  }, [debugOpen, hasPage, native, proxyOrigin, tellPage, view.id]);
 
   const setViewport = useCallback((next: Viewport | null) => {
     viewportRef.current = next;
     setViewportState(next);
     updateView(view.id, { viewport: next });
-  }, [updateView, view.id]);
+    if (native) tellPage(next ? "screen:on" : "screen:off");
+  }, [native, tellPage, updateView, view.id]);
 
   const setTouch = useCallback(async (next: boolean) => {
     touchRef.current = next;
@@ -199,43 +250,62 @@ export function BrowserTab({ view, active, shown = active }: { view: BrowserView
     return channel.run({ op: "touch", on: next }, 8000);
   }, [channel, updateView, view.id]);
 
+  /** Dónde está la página, según ella. Si se está escribiendo otra dirección, no se la pisa. */
+  const arrivedAt = useCallback((url: string) => {
+    shownUrl.current = url;
+    if (document.activeElement !== addressRef.current) setAddress(url);
+  }, []);
+
   /** `null` si cargó; el motivo si no. */
   const go = useCallback(async (input: string): Promise<string | null> => {
     const url = normalizeUrl(input);
-    if (!url) {
+    if (!url || !URL.canParse(url)) {
       setError(t("browser.invalidUrl"));
       return t("browser.invalidUrl");
     }
     try {
-      const resolved = await previewResolve(url, INJECTED);
-      // La misma dirección otra vez es "recargá": el `src` no cambia y el iframe no se
-      // enteraría.
-      if (iframe.current && iframe.current.src === resolved.proxiedUrl) iframe.current.src = resolved.proxiedUrl;
-      targetRef.current = resolved;
+      if (native) {
+        // La primera la abre `NativePage`, con el hueco ya en su lugar.
+        if (openRef.current) await navigatePage(view.id, url);
+        else setFirstUrl(url);
+      } else {
+        setPageLoading(view.id, true);
+        const resolved = await previewResolve(url, INJECTED);
+        // La misma dirección otra vez es "recargá": el `src` no cambia y el iframe no se
+        // enteraría.
+        if (iframe.current && iframe.current.src === resolved.proxiedUrl) iframe.current.src = resolved.proxiedUrl;
+        targetRef.current = resolved;
+        setTarget(resolved);
+        pageUrl.current = resolved.proxiedUrl;
+      }
       shownUrl.current = url;
-      setTarget(resolved);
-      pageUrl.current = resolved.proxiedUrl;
       setAddress(url);
       setError(null);
       setPicking(false);
       updateView(view.id, { url, title: new URL(url).host });
       return null;
     } catch (e) {
+      setPageLoading(view.id, false);
       setError(String(e));
       return String(e);
     }
-  }, [t, updateView, view.id]);
+  }, [native, t, updateView, view.id]);
 
-  const reload = useCallback(() => {
-    if (iframe.current && pageUrl.current) iframe.current.src = pageUrl.current;
-  }, []);
+  const move = useCallback((action: "back" | "forward" | "reload" | "stop") => {
+    if (native) {
+      const done = action === "stop" ? stopPage(view.id) : pageHistory(view.id, action === "back" ? -1 : action === "forward" ? 1 : 0);
+      done.catch((e) => setError(String(e)));
+    } else if (action !== "reload" && action !== "stop") {
+      tellPage(action === "back" ? "history:back" : "history:forward");
+    } else if (action === "reload" && iframe.current && pageUrl.current) {
+      iframe.current.src = pageUrl.current;
+    }
+  }, [native, tellPage, view.id]);
 
   // Lo que maneja un agente. Todo por refs: el pedido llega por fuera de React, y tiene
   // que ver la página como está AHORA, no como estaba en el último render.
   const goRef = useRef(go);
-  const postRef = useRef(postToPage);
   goRef.current = go;
-  postRef.current = postToPage;
   useEffect(() => registerBrowserHost({
     viewId: view.id,
     cwd: view.cwd,
@@ -244,13 +314,14 @@ export function BrowserTab({ view, active, shown = active }: { view: BrowserView
       const failure = await goRef.current(url);
       if (failure) throw new Error(failure);
     },
-    history: (action) => (action === "reload" ? reload() : postRef.current(action === "back" ? "history:back" : "history:forward")),
+    history: move,
     setViewport,
     viewport: () => viewportRef.current,
     setTouch,
     touch: () => touchRef.current,
     proxyOrigin: () => targetRef.current?.proxyOrigin ?? null,
     targetOrigin: () => targetRef.current?.targetOrigin ?? null,
+    site: () => siteRef.current,
     currentUrl: () => shownUrl.current,
     loadCount: () => doc.current.count,
     waitForLoad: (after, timeoutMs) => new Promise((resolve) => {
@@ -282,6 +353,8 @@ export function BrowserTab({ view, active, shown = active }: { view: BrowserView
       setDebugOpen(true);
     },
     screenshot: async (tag) => {
+      // La de una página nativa es de ella sola: sale aunque la tab no esté a la vista.
+      if (native) return previewSaveCapture(new Uint8Array(await capturePage(view.id)), tag);
       const page = iframe.current;
       const frame = column.current;
       if (!page || !frame) throw new Error("La página todavía no está cargada.");
@@ -295,7 +368,7 @@ export function BrowserTab({ view, active, shown = active }: { view: BrowserView
         const frozen = await freezePage(page, frame);
         return previewSaveCapture(await canvasToPng(frozen.canvas), tag);
       } finally {
-        if (back && back !== viewKey(view.id)) activateItem(back);
+        if (back && back !== viewKey(slotOf(view))) activateItem(back);
         if (focused instanceof HTMLElement && focused.isConnected && focused !== document.activeElement) {
           focused.focus({ preventScroll: true });
         }
@@ -310,7 +383,7 @@ export function BrowserTab({ view, active, shown = active }: { view: BrowserView
         pickWaiter.current = null;
         setAgentAsking(false);
         setPicking(false);
-        postRef.current("pick:off");
+        tellPage("pick:off");
         resolve(element);
       };
       const timer = setTimeout(() => finish(null), timeoutMs);
@@ -320,9 +393,11 @@ export function BrowserTab({ view, active, shown = active }: { view: BrowserView
       useViewTabsStore.getState().activateView(view.id);
       setAgentAsking(true);
       setPicking(true);
-      postRef.current("pick:on");
+      tellPage("pick:on");
     }),
-  }), [channel, reload, setViewport, view.cwd, view.id]);
+    // Las que cambian se leen por refs.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }), [channel, move, native, setTouch, setViewport, tellPage, view.cwd, view.id]);
 
   // El espejo de lo señalado. En un efecto y no en el render: es para leerlo desde afuera
   // de React, cuando llega el pedido de un agente.
@@ -331,87 +406,208 @@ export function BrowserTab({ view, active, shown = active }: { view: BrowserView
   }, [picks, captures, note]);
 
   useEffect(() => {
-    if (view.url) go(view.url);
-    else {
-      previewDetectServers().then(setServers).catch(() => setServers([]));
-      addressRef.current?.focus();
-    }
+    if (view.url) void go(view.url);
     // Solo al abrir la tab: después navega el usuario.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  const wakeLoadWaiters = () => {
+    for (const wake of [...loadWaiters.current]) wake();
+  };
+  const display = (url: string) => (target ? toTargetUrl(url, target.proxyOrigin, target.targetOrigin) : url);
+
+  /** Lo que cuenta la página, venga por donde venga. */
+  const onPageMessage = (msg: PageMessage) => {
+    const { apply } = useDebugStore.getState();
+    if (msg.type === "nav") {
+      const url = display(msg.payload.url);
+      pageUrl.current = msg.payload.url;
+      arrivedAt(url);
+      let host = url;
+      try { host = new URL(url).host; } catch { /* se queda con la URL entera */ }
+      updateView(view.id, { url, title: msg.payload.title || host });
+      // Otra pantalla de una SPA: el panel empieza de nuevo, igual que si hubiera cargado.
+      apply(view.id, (log) => changeRoute(log, url, msg.payload.at ?? Date.now()));
+      if (!native) setPageLoading(view.id, false);
+      doc.current.ready = true;
+      wakeLoadWaiters();
+    } else if (msg.type === "page:ready") {
+      const url = display(msg.payload.url);
+      channel.documentChanged(url);
+      doc.current = { id: msg.payload.doc, count: doc.current.count + 1, ready: false };
+      setDocId(msg.payload.doc);
+      apply(view.id, (log) => startDocument(log, msg.payload.doc, url, msg.payload.at ?? Date.now()));
+      // Con esto la página aprende a quién mandarle lo que capturó durante la carga.
+      tellPage("connect");
+      // Cada documento arranca sin anotar la red y con el selector apagado.
+      if (debugOpenRef.current) tellPage("net:on");
+      if (native && viewportRef.current) tellPage("screen:on");
+      if (pickingRef.current) tellPage("pick:on");
+      if (!shownRef.current) tellPage("view:hidden");
+      // Y el táctil se vuelve a poner: las hojas de estilo de la página nueva están sin
+      // tocar, así que sin esto la emulación se apagaría sola al navegar.
+      if (touchRef.current) channel.run({ op: "touch", on: true }, 8000).catch(() => undefined);
+    } else if (msg.type === "nav:open") {
+      // Un enlace a otro sitio: se abre acá mismo, con el proxy de ese sitio.
+      if (typeof msg.payload?.url === "string" && /^https?:\/\//i.test(msg.payload.url)) void go(msg.payload.url);
+    } else if (msg.type === "page:reply") {
+      channel.reply(msg.payload);
+    } else if (msg.type === "mock:hit") {
+      countNativeMock(view.id, INJECTED, msg.payload.id);
+    } else if (msg.type === "debug:batch") {
+      const batch = { ...msg.payload, url: display(msg.payload.url) };
+      apply(view.id, (log) => appendBatch(log, batch));
+    } else if (msg.type === "pick:selected") {
+      const el = msg.payload.element;
+      if (pickWaiter.current) {
+        pickWaiter.current(el);
+        return;
+      }
+      setPicks((prev) => [...prev.filter((p) => !(p.selector === el.selector && p.url === el.url)), el]);
+      setPicking(msg.payload.keepPicking);
+      setComposerOpen(true);
+      setSent(null);
+    } else if (msg.type === "pick:cancel") {
+      pickWaiter.current?.(null);
+      setPicking(false);
+    }
+  };
+
+  const setZoom = (zoom: number) => updateView(view.id, { zoom: zoom === 1 ? undefined : zoom });
+  const zoom = view.zoom ?? 1;
+
+  /** `fromPage`: el teclado lo tenía la página, y hay que sacárselo o pasarlo a la que sigue. */
+  const onShortcut = (shortcut: PageShortcut, fromPage: boolean) => {
+    const toApp = async () => { if (native && fromPage) await focusPage(view.id, false).catch(() => undefined); };
+    switch (shortcut) {
+      case "newTab": void toApp().then(() => openPageBeside(view)); break;
+      case "closeTab": useViewTabsStore.getState().closeView(view.id); break;
+      case "nextTab":
+      case "previousTab": {
+        const step = shortcut === "nextTab" ? 1 : -1;
+        const pages = pagesOf(useViewTabsStore.getState().views, slotOf(view));
+        if (pages.length > 1) {
+          const at = pages.findIndex((p) => p.id === view.id);
+          const next = pages[(at + step + pages.length) % pages.length]!;
+          useViewTabsStore.getState().activateView(next.id);
+          if (native && fromPage && next.url) focusPage(next.id, true).catch(() => undefined);
+        } else {
+          // Con una sola pestaña, la que sigue es la de Control Code.
+          void toApp().then(() => window.dispatchEvent(new KeyboardEvent("keydown", {
+            key: "Tab", code: "Tab", ctrlKey: true, shiftKey: step < 0, bubbles: true, cancelable: true,
+          })));
+        }
+        break;
+      }
+      case "address":
+        void toApp().then(() => {
+          addressRef.current?.focus();
+          addressRef.current?.select();
+        });
+        break;
+      case "find":
+        if (native && hasPage) void toApp().then(() => setFinding((n) => (n ?? 0) + 1));
+        break;
+      case "devtools":
+        if (native && hasPage) pageDevtools(view.id).catch((e) => setError(String(e)));
+        else setDebugOpen((v) => !v);
+        break;
+      case "zoomIn": if (native) setZoom(nextZoom(zoom, 1)); break;
+      case "zoomOut": if (native) setZoom(nextZoom(zoom, -1)); break;
+      case "zoomReset": if (native) setZoom(1); break;
+      default: if (hasPage) move(shortcut);
+    }
+  };
+
+  /** Cuántos documentos se habían anunciado al empezar a cargar. */
+  const countAtStart = useRef(0);
+  const onNativeEvent = (event: PageEvent) => {
+    switch (event.kind) {
+      case "message":
+        if (isPageMessage(event.message)) onPageMessage(event.message);
+        break;
+      case "url":
+        arrivedAt(event.url);
+        // El ícono es del sitio: si el nuevo no tiene, no se queda el del anterior.
+        updateView(view.id, sameSite(event.url, view.url) ? { url: event.url } : { url: event.url, icon: undefined });
+        break;
+      case "title":
+        if (event.title) updateView(view.id, { title: event.title });
+        break;
+      case "icon": updateView(view.id, { icon: `data:image/png;base64,${event.png}` }); break;
+      case "load":
+        setPageLoading(view.id, event.loading);
+        clearTimeout(loadEnd.current);
+        if (event.loading) {
+          countAtStart.current = doc.current.count;
+          setProgress(0);
+          setNotice((n) => (n?.kind === "crashed" ? null : n));
+        } else if (doc.current.count > countAtStart.current) {
+          doc.current.ready = true;
+          wakeLoadWaiters();
+        } else {
+          // Terminó sin documento nuevo (una descarga, un 204): quien espera tiene que enterarse.
+          // Con un respiro, porque un sitio que no contesta termina así y enseguida carga la
+          // página de error, que es la que cuenta.
+          loadEnd.current = window.setTimeout(() => {
+            doc.current.count += 1;
+            doc.current.ready = true;
+            wakeLoadWaiters();
+          }, 200);
+        }
+        break;
+      case "progress": setProgress(event.value); break;
+      case "history": setTrail({ back: event.back, forward: event.forward }); break;
+      case "newTab":
+        useViewTabsStore.getState().openBrowser(view.cwd, event.url || "about:blank", {
+          beside: view.id, id: event.adopt ?? undefined, activate: !event.background, owner: view.owner,
+        });
+        break;
+      case "response": useDebugStore.getState().apply(view.id, (log) => addResponse(log, { ...event, at: Date.now() })); break;
+      case "external": setNotice({ kind: "external", url: event.url }); break;
+      case "download": setNotice({ kind: "download", path: event.path, ok: event.ok }); break;
+      case "shortcut": onShortcut(event.shortcut, true); break;
+      case "focus":
+        // Un click en la página no le llega a la app. Para la app es como uno en su hueco: elige
+        // el grupo y cierra el menú que hubiera abierto. Si fue un agente, no es nadie.
+        if (agentIsActing()) break;
+        for (const type of ["pointerdown", "mousedown"]) {
+          column.current?.querySelector("[data-native-page]")?.dispatchEvent(new MouseEvent(type, { bubbles: true }));
+        }
+        break;
+      case "closed": useViewTabsStore.getState().closeView(view.id); break;
+      case "crashed":
+        setPageLoading(view.id, false);
+        setNotice({ kind: "crashed" });
+        break;
+    }
+  };
+
+  // El que escucha es siempre el del último render, sin volver a suscribirse en cada uno.
+  const handlers = useRef({ onPageMessage, onNativeEvent });
+  useLayoutEffect(() => { handlers.current = { onPageMessage, onNativeEvent }; });
   useEffect(() => {
-    if (!target) return;
-    const display = (url: string) => toTargetUrl(url, target.proxyOrigin, target.targetOrigin);
-    const wakeLoadWaiters = () => {
-      for (const wake of [...loadWaiters.current]) wake();
-    };
+    if (native) return onPageEvent(view.id, (event) => handlers.current.onNativeEvent(event));
     const onMessage = (e: MessageEvent) => {
       // Solo lo que manda ESTE iframe: con dos navegadores abiertos, cada uno escucha lo suyo.
-      if (e.source !== iframe.current?.contentWindow || !isPageMessage(e.data)) return;
-      const msg = e.data;
-      if (msg.type === "nav") {
-        pageUrl.current = msg.payload.url;
-        const shown = display(msg.payload.url);
-        shownUrl.current = shown;
-        setAddress(shown);
-        let host = shown;
-        try { host = new URL(shown).host; } catch { /* se queda con la URL entera */ }
-        updateView(view.id, { url: shown, title: msg.payload.title || host });
-        doc.current.ready = true;
-        wakeLoadWaiters();
-      } else if (msg.type === "page:ready") {
-        const url = display(msg.payload.url);
-        channel.documentChanged(url);
-        doc.current = { id: msg.payload.doc, count: doc.current.count + 1, ready: false };
-        setDocId(msg.payload.doc);
-        useDebugStore.getState().apply(view.id, (log) => startDocument(log, msg.payload.doc, url, Date.now()));
-        // Con esto la página aprende a quién mandarle lo que capturó durante la carga.
-        (e.source as Window).postMessage({ source: "controlcode", type: "connect" } satisfies AppMessage, target.proxyOrigin);
-        // Cada documento arranca sin anotar la red: si el panel está abierto, se le avisa.
-        if (debugOpenRef.current) {
-          (e.source as Window).postMessage({ source: "controlcode", type: "net:on" } satisfies AppMessage, target.proxyOrigin);
-        }
-        // Y el táctil se vuelve a poner: las hojas de estilo de la página nueva están sin
-        // tocar, así que sin esto la emulación se apagaría sola al navegar.
-        if (touchRef.current) channel.run({ op: "touch", on: true }, 8000).catch(() => undefined);
-      } else if (msg.type === "nav:open") {
-        // Un enlace a otro sitio: se abre acá mismo, con el proxy de ese sitio.
-        if (typeof msg.payload?.url === "string" && /^https?:\/\//i.test(msg.payload.url)) {
-          void goRef.current(msg.payload.url);
-        }
-      } else if (msg.type === "page:reply") {
-        channel.reply(msg.payload);
-      } else if (msg.type === "debug:batch") {
-        const batch = { ...msg.payload, url: display(msg.payload.url) };
-        useDebugStore.getState().apply(view.id, (log) => appendBatch(log, batch));
-      } else if (msg.type === "pick:selected") {
-        const el = msg.payload.element;
-        if (pickWaiter.current) {
-          pickWaiter.current(el);
-          return;
-        }
-        setPicks((prev) => [...prev.filter((p) => !(p.selector === el.selector && p.url === el.url)), el]);
-        setPicking(msg.payload.keepPicking);
-        setComposerOpen(true);
-        setSent(null);
-      } else if (msg.type === "pick:cancel") {
-        pickWaiter.current?.(null);
-        setPicking(false);
-      }
+      if (iframe.current && e.source === iframe.current.contentWindow && isPageMessage(e.data)) handlers.current.onPageMessage(e.data);
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, [channel, target, updateView, view.id]);
+  }, [native, view.id]);
+
+  // En blanco, lo primero es escribir a dónde ir. Recién cuando está a la vista: oculta, el
+  // campo no puede tomar el foco.
+  const blank = !hasPage && !view.url;
+  useEffect(() => { if (blank && active) addressRef.current?.focus(); }, [blank, active]);
 
   // La página necesita saber si alguien la está mirando: con la tab en segundo plano, el
   // puntero del agente no se anima (nadie lo vería) y cada acción sale más rápido.
   // Es "se ve" y no "tiene el foco": en la pantalla dividida, la de al lado se ve aunque
   // el teclado esté en otra. Oculta, además, la página deja de sondear su storage.
   useEffect(() => {
-    if (!target) return;
-    postToPage(shown ? "view:shown" : "view:hidden");
-  }, [shown, target, postToPage]);
+    if (hasPage) tellPage(shown ? "view:shown" : "view:hidden");
+  }, [shown, hasPage, tellPage]);
 
   // Esc también cancela con el foco afuera de la página (en la barra, por ejemplo).
   useEffect(() => {
@@ -422,11 +618,11 @@ export function BrowserTab({ view, active, shown = active }: { view: BrowserView
       e.stopPropagation();
       pickWaiter.current?.(null);
       setPicking(false);
-      postToPage("pick:off");
+      tellPage("pick:off");
     };
     window.addEventListener("keydown", onKey, { capture: true });
     return () => window.removeEventListener("keydown", onKey, { capture: true });
-  }, [picking, active, postToPage]);
+  }, [picking, active, tellPage]);
 
   // Con el panel abierto, la tab del agente elegido se prende de su color: es cómo se sabe
   // a cuál de tres «Claude Code» le va a llegar esto.
@@ -436,6 +632,10 @@ export function BrowserTab({ view, active, shown = active }: { view: BrowserView
     return () => highlightAgent(null);
   }, [composerOpen, agentId]);
 
+  // El dueño de la pestaña es a quien se le quiere hablar de ella.
+  const ownerId = view.owner?.id;
+  useEffect(() => { if (ownerId) setAgentId(ownerId); }, [ownerId]);
+
   // Si el agente elegido se cerró, se propone el que esté activo.
   useEffect(() => {
     if (!agents.some((a) => a.id === agentId)) setAgentId(agents[0]?.id ?? null);
@@ -444,17 +644,18 @@ export function BrowserTab({ view, active, shown = active }: { view: BrowserView
   const togglePicking = () => {
     const next = !picking;
     setPicking(next);
-    postToPage(next ? "pick:on" : "pick:off");
+    tellPage(next ? "pick:on" : "pick:off");
   };
 
   /** Las acciones estaban desplegadas al empezar a anotar: se vuelven a desplegar al terminar. */
   const reopenActions = useRef(false);
 
   const startAnnotating = async () => {
-    if (!target || freezing || frozen || !iframe.current || !column.current) return;
+    const page = native ? column.current?.querySelector<HTMLElement>("[data-native-page]") : iframe.current;
+    if (freezing || frozen || !page || !column.current) return;
     if (picking) {
       setPicking(false);
-      postToPage("pick:off");
+      tellPage("pick:off");
     }
     // La barra de anotación es de una fila. Si la foto se sacara con las acciones abiertas
     // (dos filas), al congelar la página subiría esa diferencia y abajo asomaría la viva.
@@ -464,9 +665,9 @@ export function BrowserTab({ view, active, shown = active }: { view: BrowserView
     setFreezing(true);
     setError(null);
     try {
-      const page = await freezePage(iframe.current, column.current);
+      const photo = await freezePage(page, column.current, native ? view.id : undefined);
       annotation.reset();
-      setFrozen({ ...page, url: shownUrl.current });
+      setFrozen({ ...photo, url: shownUrl.current });
     } catch (e) {
       setError(t("browser.annotate.failed", { error: String(e) }));
       stopAnnotating();
@@ -509,8 +710,7 @@ export function BrowserTab({ view, active, shown = active }: { view: BrowserView
 
   const send = () => {
     const agent = agents.find((a) => a.id === agentId);
-    if (!agent || !target || (attachments === 0 && !note.trim())) return;
-    const display = (url: string) => toTargetUrl(url, target.proxyOrigin, target.targetOrigin);
+    if (!agent || !hasPage || (attachments === 0 && !note.trim())) return;
     // Único: va en el aviso que recibe el agente y es con lo que lo busca después.
     const batchId = newMarkId("m");
     // Un agente con el MCP de Control Code no necesita el volcado: se le dice qué hay y lo
@@ -554,32 +754,52 @@ export function BrowserTab({ view, active, shown = active }: { view: BrowserView
 
   const navButtons = (
     <>
-      <ToolButton label={t("browser.back")} disabled={!target} onClick={() => postToPage("history:back")}>
+      <ToolButton label={t("browser.back")} disabled={!hasPage || !trail.back} onClick={() => move("back")}>
         <ArrowLeftIcon className="w-4 h-4 stroke-2" />
       </ToolButton>
-      <ToolButton label={t("browser.forward")} disabled={!target} onClick={() => postToPage("history:forward")}>
+      <ToolButton label={t("browser.forward")} disabled={!hasPage || !trail.forward} onClick={() => move("forward")}>
         <ArrowRightIcon className="w-4 h-4 stroke-2" />
       </ToolButton>
-      <ToolButton label={t("browser.reload")} disabled={!target} onClick={reload}>
-        <RefreshIcon className="w-4 h-4 stroke-2" />
-      </ToolButton>
+      {native && loading ? (
+        <ToolButton label={t("browser.stop")} onClick={() => move("stop")}><CloseIcon className="w-4 h-4" /></ToolButton>
+      ) : (
+        <ToolButton label={t("browser.reload")} disabled={!hasPage} onClick={() => move("reload")}>
+          <RefreshIcon className="w-4 h-4 stroke-2" />
+        </ToolButton>
+      )}
     </>
   );
 
   const addressBar = (
-    <form className="flex-1 min-w-0 mx-1.5" onSubmit={(e) => { e.preventDefault(); go(address); }}>
+    <form className="relative flex-1 min-w-0 mx-1.5"
+      onSubmit={(e) => {
+        e.preventDefault();
+        // Un navegador de verdad busca lo que no es una dirección; por el proxy no tiene sentido.
+        const url = native ? addressToUrl(address) : address;
+        if (!url) return;
+        addressRef.current?.blur();
+        void go(url).then((failure) => { if (native && !failure) focusPage(view.id, true).catch(() => undefined); });
+      }}>
       <input
         ref={addressRef}
         value={address}
         onChange={(e) => setAddress(e.target.value)}
         onFocus={(e) => e.target.select()}
-        placeholder={t("browser.address")}
+        onBlur={() => { if (shownUrl.current) setAddress(shownUrl.current); }}
+        placeholder={t(native ? "browser.addressOrSearch" : "browser.address")}
         spellCheck={false}
-        className="w-full h-8 px-3.5 rounded-full outline-none font-mono text-[12px]
+        className={`w-full h-8 pl-3.5 rounded-full outline-none font-mono text-[12px] ${zoom === 1 ? "pr-3.5" : "pr-14"}
           bg-white dark:bg-white/6 border border-gray-300 dark:border-white/12
           focus:border-accent-500 dark:focus:border-accent-400
-          text-gray-900 dark:text-gray-100 placeholder:text-gray-400 dark:placeholder:text-white/35"
+          text-gray-900 dark:text-gray-100 placeholder:text-gray-400 dark:placeholder:text-white/35`}
       />
+      {native && zoom !== 1 && (
+        <Button variant="custom" onClick={() => setZoom(1)} title={t("browser.zoom.reset")}
+          className="absolute right-1.5 top-1.5 h-5 px-1.5 rounded-full text-[10.5px] font-semibold tabular-nums
+            bg-gray-200 dark:bg-white/12 text-gray-700 dark:text-white/75 hover:bg-gray-300 dark:hover:bg-white/20">
+          {Math.round(zoom * 100)}%
+        </Button>
+      )}
     </form>
   );
 
@@ -587,7 +807,7 @@ export function BrowserTab({ view, active, shown = active }: { view: BrowserView
     <>
       <ActionButton
         hint={picking ? t("browser.pick.stop") : t("browser.pick.start")}
-        disabled={!target}
+        disabled={!hasPage}
         active={picking}
         onClick={togglePicking}
       >
@@ -595,7 +815,7 @@ export function BrowserTab({ view, active, shown = active }: { view: BrowserView
         {t("browser.pick.label")}
       </ActionButton>
       {/* Sin el tooltip de la app: se dibujaría encima de la página y saldría en la foto. */}
-      <ActionButton plain hint={t("browser.annotate.start")} disabled={!target || freezing} active={freezing} onClick={startAnnotating}>
+      <ActionButton plain hint={t("browser.annotate.start")} disabled={!hasPage || freezing} active={freezing} onClick={startAnnotating}>
         <PenIcon className="w-4 h-4" />
         {freezing ? t("browser.annotate.capturing") : t("browser.annotate.label")}
       </ActionButton>
@@ -637,8 +857,8 @@ export function BrowserTab({ view, active, shown = active }: { view: BrowserView
           </span>
         )}
       </ToolButton>
-      <ToolButton label={t("browser.openExternal")} disabled={!target}
-        onClick={() => openUrl(address).catch(console.error)}>
+      <ToolButton label={t("browser.openExternal")} disabled={!hasPage}
+        onClick={() => openUrl(shownUrl.current).catch(console.error)}>
         <ExternalIcon className="w-4 h-4 stroke-2" />
       </ToolButton>
     </>
@@ -656,46 +876,86 @@ export function BrowserTab({ view, active, shown = active }: { view: BrowserView
       onCancel={cancelAnnotating}
       onDone={finishAnnotating}
     />
-  ) : compact ? (
+  ) : (
     <>
       <div className="flex items-center gap-1 h-11 shrink-0 px-2 border-b border-gray-200 dark:border-white/7">
+        {navButtons}
+        {/* Siempre en el mismo lugar del árbol: al pasar de un ancho al otro no se puede perder
+            lo que se está escribiendo. */}
         {addressBar}
-        <ToolButton label={actionsOpen ? t("browser.actions.less") : t("browser.actions.more")} active={actionsOpen}
-          onClick={() => setActionsOpen((v) => !v)}>
-          <DotsIcon className="w-4 h-4" />
-          {pendingAttention && (
-            <span className={`absolute top-1 right-1 w-2 h-2 rounded-full ${errors > 0 ? "bg-red-600" : "bg-accent-600"}`} />
-          )}
-        </ToolButton>
+        {compact ? (
+          <ToolButton label={actionsOpen ? t("browser.actions.less") : t("browser.actions.more")} active={actionsOpen}
+            onClick={() => setActionsOpen((v) => !v)}>
+            <DotsIcon className="w-4 h-4" />
+            {pendingAttention && (
+              <span className={`absolute top-1 right-1 w-2 h-2 rounded-full ${errors > 0 ? "bg-red-600" : "bg-accent-600"}`} />
+            )}
+          </ToolButton>
+        ) : (
+          <>
+            <OwnerButton view={view} />
+            {pageActions}
+            <ToolbarSeparator />
+            {tabTools}
+          </>
+        )}
       </div>
-      {actionsOpen && (
+      {compact && actionsOpen && (
         <div className="flex flex-wrap items-center gap-1 shrink-0 px-2 py-1.5 border-b border-gray-200 dark:border-white/7">
-          {navButtons}
-          <ToolbarSeparator />
+          <OwnerButton view={view} />
           {pageActions}
           <ToolbarSeparator />
           {tabTools}
         </div>
       )}
     </>
-  ) : (
-    <div className="flex items-center gap-1 h-11 shrink-0 px-2 border-b border-gray-200 dark:border-white/7">
-      {navButtons}
-      {addressBar}
-      {pageActions}
-      <ToolbarSeparator />
-      {tabTools}
+  );
+
+  const noticeBar = notice && (
+    <div role="status" className="flex items-center gap-2 h-9 shrink-0 px-3 text-[12px] border-b
+      bg-amber-50 dark:bg-amber-500/10 border-amber-200 dark:border-amber-500/20 text-amber-900 dark:text-amber-100">
+      <span className="flex-1 min-w-0 truncate">
+        {notice.kind === "external" ? t("browser.external", { url: notice.url })
+          : notice.kind === "crashed" ? t("browser.crashed")
+            : t(notice.ok ? "browser.download.done" : "browser.download.failed", { name: notice.path.split("/").pop() })}
+      </span>
+      {(notice.kind !== "download" || notice.ok) && (
+        <Button variant="custom" className="shrink-0 h-6 px-2 rounded-md font-semibold hover:bg-amber-500/15"
+          onClick={() => {
+            if (notice.kind === "external") openUrl(notice.url).catch((e) => setError(String(e)));
+            else if (notice.kind === "crashed") move("reload");
+            else revealItemInDir(notice.path).catch((e) => setError(String(e)));
+            setNotice(null);
+          }}>
+          {t(notice.kind === "external" ? "browser.external.open" : notice.kind === "crashed" ? "browser.reload" : "browser.download.reveal")}
+        </Button>
+      )}
+      <Button variant="icon" aria-label={t("btn.close")} onClick={() => setNotice(null)}
+        className="flex items-center justify-center w-6 h-6 p-0 shrink-0 rounded-md hover:bg-amber-500/15">
+        <CloseIcon className="w-3.5 h-3.5" />
+      </Button>
     </div>
   );
 
-  const capturesLabel = captures.length > 0 ? t("browser.captures", { count: captures.length }) : null;
-  const composerTitle = [picks.length > 0 || !capturesLabel ? t("browser.picks", { count: picks.length }) : null, capturesLabel]
-    .filter(Boolean)
-    .join(" · ");
-
   return (
-    <div ref={root} className="flex flex-col h-full min-h-0 bg-gray-50 dark:bg-surface">
-      {toolbar}
+    <div ref={root} data-browser-chrome className="flex flex-col h-full min-h-0 bg-gray-50 dark:bg-surface"
+      onKeyDown={(e) => {
+        const shortcut = pageShortcutOf(e.nativeEvent);
+        if (!shortcut || e.defaultPrevented) return;
+        e.preventDefault();
+        e.stopPropagation();
+        onShortcut(shortcut, false);
+      }}>
+      <BrowserStrip view={view} />
+      <div className="relative shrink-0">
+        {toolbar}
+        {native && loading && (
+          <span className="absolute left-0 bottom-0 h-0.5 bg-accent-500 transition-[width] duration-200"
+            style={{ width: `${Math.max(8, progress * 100)}%` }} />
+        )}
+      </div>
+      {finding !== null && <FindBar viewId={view.id} nonce={finding} onClose={() => setFinding(null)} />}
+      {noticeBar}
 
       {viewport && (
         // Congelada, la página no cambia de tamaño: la barra queda a la vista pero quieta.
@@ -720,62 +980,39 @@ export function BrowserTab({ view, active, shown = active }: { view: BrowserView
       <div className={`flex flex-1 min-h-0 ${compact ? "flex-col" : ""}`}>
         <div ref={column} data-browser-column className="relative flex flex-col flex-1 min-w-0 min-h-0">
           {shownError}
-          {target ? (
+          {hasPage ? (
             <ResponsiveStage viewport={viewport} onResize={setViewport}>
-            <iframe
+            {native ? (
+              <NativePage viewId={view.id} url={firstUrl!} zoom={zoom} shown={shown}
+                script={scriptFor(view.id, INJECTED)} onError={setError} />
+            ) : target && <iframe
               ref={iframe}
               src={target.proxiedUrl}
               title={view.title || view.url}
               onLoad={() => {
-                postToPage("hello");
-                // La página nueva arranca con el selector apagado; si estaba eligiendo, sigue.
-                if (picking) postToPage("pick:on");
+                setPageLoading(view.id, false);
+                tellPage("hello");
               }}
               // Sin `allow-top-navigation`: una página que intente redirigir la ventana
               // entera (los clásicos anti-iframe) no puede sacar a la app de sí misma.
               sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-modals allow-downloads allow-pointer-lock"
               allow="clipboard-read; clipboard-write; fullscreen"
               className="block w-full h-full border-0"
-            />
+            />}
             </ResponsiveStage>
           ) : (
-            <div className="flex flex-1 items-center justify-center p-8 bg-gray-50 dark:bg-surface">
-              <div className="flex flex-col items-center gap-4 max-w-sm text-center">
-                <span className="flex items-center justify-center w-12 h-12 rounded-2xl
-                  bg-accent-500/10 text-accent-600 dark:text-accent-400">
-                  <GlobeIcon className="w-6 h-6" />
-                </span>
-                <div>
-                  <p className="text-[14px] font-semibold text-gray-800 dark:text-gray-100">{t("browser.start.title")}</p>
-                  <p className="mt-1 text-[12px] text-gray-500 dark:text-white/40">{t("browser.start.desc")}</p>
-                </div>
-                {servers === null ? (
-                  <p className="text-[11px] text-gray-400 dark:text-white/30">{t("browser.start.detecting")}</p>
-                ) : servers.length > 0 ? (
-                  <div className="flex flex-wrap justify-center gap-1.5">
-                    {servers.map((url) => (
-                      <Button variant="custom" key={url} onClick={() => go(url)}
-                        className="cc-t inline-block px-3 h-7 rounded-full font-mono text-[11.5px]
-                          bg-white dark:bg-white/5 border border-gray-200 dark:border-white/10
-                          text-gray-700 dark:text-gray-300 hover:border-accent-500 dark:hover:border-accent-400">
-                        {url.replace("http://", "")}
-                      </Button>
-                    ))}
-                  </div>
-                ) : (
-                  <p className="text-[11px] text-gray-400 dark:text-white/30">{t("browser.start.none")}</p>
-                )}
-              </div>
-            </div>
+            <StartPage onOpen={(url) => void go(url)} />
           )}
           {/* Oculta, el depurador se desmonta: sus pestañas de red y rendimiento sondean cada
               uno o dos segundos. La red vive en el proxy y se relee al volver. */}
-          {debugOpen && target && shown && (
+          {debugOpen && hasPage && shown && (
             <DebugPanel
               viewId={view.id}
               channel={channel}
-              proxyOrigin={target.proxyOrigin}
-              targetOrigin={target.targetOrigin}
+              site={site}
+              proxyOrigin={proxyOrigin}
+              targetOrigin={target?.targetOrigin ?? null}
+              onInspect={native ? () => onShortcut("devtools", false) : undefined}
               docId={docId}
               tab={debugTab}
               onTab={setDebugTab}
@@ -793,115 +1030,13 @@ export function BrowserTab({ view, active, shown = active }: { view: BrowserView
         </div>
 
         {composerOpen && (
-          // Angosta, el mensaje va abajo: al costado le quitaría a la página casi todo el ancho.
-          <aside className={compact
-            ? "flex flex-col shrink-0 max-h-[55%] min-h-0 border-t border-gray-200 dark:border-white/7"
-            : "flex flex-col w-80 shrink-0 min-h-0 border-l border-gray-200 dark:border-white/7"}>
-            <div className="flex items-center gap-2 h-9 shrink-0 pl-3.5 pr-2 border-b border-gray-200 dark:border-white/7">
-              <span className="flex-1 min-w-0 truncate text-[11.5px] font-semibold text-gray-700 dark:text-gray-300">
-                {composerTitle}
-              </span>
-              <Button variant="icon" onClick={() => setComposerOpen(false)} aria-label={t("btn.close")}
-                className="cc-t flex items-center justify-center w-6 h-6 p-0 rounded-md
-                  text-gray-400 dark:text-white/35 hover:text-gray-700 dark:hover:text-white hover:bg-gray-200 dark:hover:bg-white/10">
-                <CloseIcon className="w-3.5 h-3.5" />
-              </Button>
-            </div>
-
-            <div className={`flex-1 min-h-0 cc-scroll p-2.5 gap-1.5 ${compact && attachments > 0 ? "flex flex-row flex-wrap content-start" : "flex flex-col"}`}>
-              {attachments === 0 ? (
-                <p className="px-1 py-4 text-center text-[11.5px] leading-relaxed text-gray-400 dark:text-white/30">
-                  {t("browser.picks.empty")}
-                </p>
-              ) : (
-                <>
-                  {captures.map((c) => (
-                    <div key={c.id}
-                      className={`group relative flex flex-col shrink-0 rounded-lg overflow-hidden bg-white dark:bg-white/4
-                        border border-gray-200 dark:border-white/8 ${compact ? "w-44" : ""}`}>
-                      <img src={c.thumb} alt="" className="block w-full max-h-36 object-contain bg-gray-100 dark:bg-black/30" />
-                      <div className="flex items-center gap-1.5 min-w-0 px-2 py-1.5">
-                        <PenIcon className="w-3 h-3 shrink-0 text-accent-600 dark:text-accent-400" />
-                        <span className="min-w-0 flex-1 truncate font-mono text-[10.5px] text-gray-500 dark:text-white/45" title={c.path}>
-                          {c.url}
-                        </span>
-                        <Button variant="icon" onClick={() => setCaptures((prev) => prev.filter((x) => x.id !== c.id))}
-                          aria-label={t("btn.delete")}
-                          className="cc-t flex items-center justify-center w-5 h-5 p-0 shrink-0 rounded
-                            text-gray-400 hover:text-red-500 hover:bg-gray-100 dark:hover:bg-white/10">
-                          <TrashIcon className="w-3 h-3" />
-                        </Button>
-                      </div>
-                    </div>
-                  ))}
-                  {picks.map((p, i) => (
-                    <div key={`${p.url}:${p.selector}`}
-                      className={`group flex flex-col gap-0.5 px-2.5 py-2 rounded-lg bg-white dark:bg-white/4
-                        border border-gray-200 dark:border-white/8 ${compact ? "w-44 shrink-0" : ""}`}>
-                      <div className="flex items-center gap-1.5 min-w-0">
-                        <span className="shrink-0 text-[10px] tabular-nums text-gray-400">{i + 1}</span>
-                        <span className="min-w-0 truncate font-mono text-[11.5px] font-semibold text-gray-800 dark:text-gray-100">
-                          {`<${p.tag}>`}{p.component && <span className="text-accent-600 dark:text-accent-400"> {p.component.name}</span>}
-                        </span>
-                        <div className="flex-1" />
-                        <Button variant="icon" onClick={() => setPicks((prev) => prev.filter((_, j) => j !== i))}
-                          aria-label={t("btn.delete")}
-                          className="cc-t hidden group-hover:flex items-center justify-center w-5 h-5 p-0 rounded
-                            text-gray-400 hover:text-red-500 hover:bg-gray-100 dark:hover:bg-white/10">
-                          <TrashIcon className="w-3 h-3" />
-                        </Button>
-                      </div>
-                      {p.text && <span className="truncate text-[11px] text-gray-500 dark:text-white/45">«{p.text}»</span>}
-                      <span className="truncate font-mono text-[10px] text-gray-400 dark:text-white/30" title={p.selector}>
-                        {p.selector}
-                      </span>
-                    </div>
-                  ))}
-                </>
-              )}
-            </div>
-
-            <div className="flex flex-col gap-2 shrink-0 p-2.5 border-t border-gray-200 dark:border-white/7">
-              {sent && (
-                <div className="flex items-center gap-2 text-[11px] text-emerald-700 dark:text-emerald-400">
-                  <span className="flex-1 min-w-0 truncate">{t("browser.sent", { agent: sent.title })}</span>
-                  <Button variant="custom" onClick={() => activateTab(sent.tabId)} className="inline-block shrink-0 underline underline-offset-2">
-                    {t("browser.goToAgent")}
-                  </Button>
-                </div>
-              )}
-              <TextArea
-                size="sm"
-                resize="none"
-                value={note}
-                onChange={(e) => setNote(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); send(); }
-                }}
-                rows={compact ? 2 : 3}
-                placeholder={t("browser.note")}
-                className="w-full resize-none px-2.5 py-1.5 rounded-lg outline-none text-[12px] leading-relaxed
-                  bg-white dark:bg-white/4 border border-gray-200 dark:border-white/10
-                  focus:border-accent-500 dark:focus:border-accent-400
-                  text-gray-900 dark:text-white placeholder:text-gray-400 dark:placeholder:text-white/25"
-              />
-              <div className={compact ? "flex items-center gap-2" : "flex flex-col gap-2"}>
-                {agents.length === 0 ? (
-                  <p className="flex-1 text-[11px] text-gray-400 dark:text-white/30">{t("browser.noAgents")}</p>
-                ) : (
-                  <div className={compact ? "flex-1 min-w-0" : undefined}>
-                    <AgentPicker agents={agents} value={agentId} onChange={setAgentId} compact={compact} />
-                  </div>
-                )}
-                <Button size="sm" variant="primary" fullWidth={!compact}
-                  disabled={!agentId || (attachments === 0 && !note.trim())}
-                  onClick={send}>
-                  <SendIcon className="w-3.5 h-3.5" />
-                  {t("browser.send")}
-                </Button>
-              </div>
-            </div>
-          </aside>
+          <Composer
+            picks={picks} captures={captures} note={note} agents={agents} agentId={agentId} sent={sent} compact={compact}
+            onNote={setNote} onAgent={setAgentId}
+            onRemovePick={(index) => setPicks((prev) => prev.filter((_, j) => j !== index))}
+            onRemoveCapture={(id) => setCaptures((prev) => prev.filter((c) => c.id !== id))}
+            onSend={send} onGoToAgent={activateTab} onClose={() => setComposerOpen(false)}
+          />
         )}
       </div>
     </div>

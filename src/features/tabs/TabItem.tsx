@@ -9,6 +9,9 @@ import type { Tab } from "@/features/tabs/types";
 import { useChatActivity, useChatStore } from "@/features/chat/store";
 import { useNotificationsStore } from "@/features/notifications/store";
 import { formatUptime } from "@/features/processes/types";
+import { useDormant } from "@/features/terminal/hibernation";
+import { useTerminalActivity } from "@/features/terminal/terminalActivity";
+import { Since } from "@/shared/ui/Since";
 import { activeMark, TAB_ACTIVE, TAB_IDLE, TAB_SHELL } from "@/features/tabs/tabStyle";
 
 interface TabItemProps {
@@ -118,8 +121,7 @@ export function TabItem({
       {tab.mode === "html" ? (
         <ChatStatus tabId={tab.id} />
       ) : (
-        // Sin PTY todavía = arrancando. Es lo único que se puede afirmar del estado.
-        <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${tab.ptyId == null ? "bg-amber-500" : "bg-emerald-500"}`} />
+        <TerminalStatus tab={tab} />
       )}
 
       {/* Cerrar: a la vista en la activa; en las demás, al pasar el mouse. Siempre ocupa su
@@ -149,6 +151,27 @@ export function TabItem({
 }
 
 /**
+ * Una terminal: las barritas si está trabajando (ver `terminalActivity`), verde si está
+ * abierta, ámbar si se está abriendo. Gris es una tab de la vez anterior que todavía no se
+ * lanzó: no está arrancando ni esperando nada, arranca cuando se entra.
+ */
+function TerminalStatus({ tab }: { tab: Tab }) {
+  const { t } = useTranslation();
+  const working = useTerminalActivity((s) => tab.id in s.workingSince);
+  const dormant = useDormant((s) => s.ids.has(tab.id));
+  if (working) {
+    return (
+      <span title={t("workspaces.state.working")} className="cc-bars flex items-end gap-px h-2 shrink-0 text-emerald-500">
+        <span /><span /><span />
+      </span>
+    );
+  }
+  const state = tab.ptyId != null ? "idle" : dormant ? "asleep" : "starting";
+  const color = { idle: "bg-emerald-500", asleep: "bg-gray-300 dark:bg-white/20", starting: "bg-amber-500" }[state];
+  return <span title={t(`workspaces.state.${state}`)} className={`w-1.5 h-1.5 rounded-full shrink-0 ${color}`} />;
+}
+
+/**
  * En modo HTML no hay PTY, pero sí se sabe qué hace el agente: si espera un permiso lo dice
  * con palabras (es lo único que pide algo de vos), si trabaja muestra hace cuánto, y si
  * terminó mientras no lo mirabas queda un punto azul hasta que lo veas.
@@ -172,7 +195,7 @@ function ChatStatus({ tabId }: { tabId: string }) {
       <span className="flex items-center gap-1 shrink-0 font-mono text-[10px] tabular-nums text-gray-400 dark:text-white/45"
         title={t("tabs.status.working")}>
         <span className="w-2.5 h-2.5 rounded-full border-[1.5px] border-emerald-500/25 border-t-emerald-500 animate-spin" />
-        {startedAt !== null && <Since at={startedAt} />}
+        {startedAt !== null && <Since at={startedAt} format={formatUptime} />}
       </span>
     );
   }
@@ -180,14 +203,4 @@ function ChatStatus({ tabId }: { tabId: string }) {
     return <span title={t("tabs.status.finished")} className="w-1.5 h-1.5 rounded-full shrink-0 bg-accent-500" />;
   }
   return <span className="w-1.5 h-1.5 rounded-full shrink-0 bg-emerald-500" />;
-}
-
-/** "42s", "3m 05s": el reloj del turno en curso, que se mueve solo mientras se muestra. */
-function Since({ at }: { at: number }) {
-  const [now, setNow] = useState(Date.now);
-  useEffect(() => {
-    const id = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(id);
-  }, []);
-  return <>{formatUptime(now - at)}</>;
 }

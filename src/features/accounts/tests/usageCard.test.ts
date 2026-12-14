@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { accountProblemKey, accountProblemText, needsLogin } from "../problem";
 import { usageColor } from "../Ring";
-import { untilText, windowLabel } from "../UsageBoard";
+import { untilText, windowLabel } from "../UsageCard";
 
 const t = (key: string, o?: Record<string, unknown>) => (o ? `${key}:${JSON.stringify(o)}` : key);
 

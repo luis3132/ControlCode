@@ -3,6 +3,7 @@ import { useLocation, useNavigate } from "react-router-dom";
 
 import { activateItem, currentLayout } from "@/features/tabs/layout/layoutStore";
 import { findGroup } from "@/features/tabs/layout/layoutTree";
+import { pageShortcutOf } from "@/features/browser/pageShortcuts";
 import { useTabsStore } from "@/features/tabs/store";
 import { tabsOfWorkspace } from "@/features/tabs/workspaceTabs";
 import { useViewTabsStore } from "@/features/tabs/viewStore";
@@ -25,6 +26,9 @@ export function useGlobalShortcuts() {
     const onKeyDown = (e: KeyboardEvent) => {
       const shortcut = matchShortcut(e);
       if (!shortcut) return;
+      // Con el teclado en la barra de un navegador, Ctrl+F busca y Ctrl+Tab cambia de pestaña,
+      // como en cualquiera.
+      if (e.target instanceof Element && e.target.closest("[data-browser-chrome]") && pageShortcutOf(e)) return;
 
       // Se corta acá SIEMPRE que el acorde sea nuestro, aunque después no haya nada que
       // hacer (ciclar sin tabs): si no, el acorde seguiría viaje hasta la terminal y el

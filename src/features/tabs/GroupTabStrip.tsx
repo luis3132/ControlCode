@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 
 import { useAgentHighlight } from "@/features/browser/agentHighlight";
 import { agentPaint } from "@/features/browser/agentPaint";
+import { isFront, slotOf } from "@/features/tabs/browserPages";
 import { activateItem, useLayoutStore } from "@/features/tabs/layout/layoutStore";
 import { isAgentKey, keyId } from "@/features/tabs/layout/layoutTree";
 import { beginTabDrag } from "@/features/tabs/layout/tabDrag";
@@ -42,13 +43,13 @@ export function GroupTabStrip({ items, active, groupFocused, draggable }: {
   const byId = useMemo(() => new Map(tabs.map((tab) => [tab.id, tab])), [tabs]);
   const mine = useMemo(() => {
     const ids = new Set(items.filter((k) => !isAgentKey(k)).map(keyId));
-    return views.filter((v) => ids.has(v.id));
+    return views.filter((v) => ids.has(slotOf(v)) && isFront(v));
   }, [items, views]);
   // Las pistas de carpeta se calculan sobre las del workspace entero y no solo sobre las de
   // este grupo: dos `index.ts` en grupos distintos siguen siendo confundibles.
   const workspaceViews = useMemo(() => viewsOfWorkspace(views, mine[0]?.cwd ?? null), [mine, views]);
   const labels = useMemo(() => viewLabels(workspaceViews), [workspaceViews]);
-  const viewsById = useMemo(() => new Map(mine.map((v) => [v.id, v])), [mine]);
+  const viewsById = useMemo(() => new Map(mine.map((v) => [slotOf(v), v])), [mine]);
 
   // Qué agentes de esta ventana están manejando un navegador. Se mira sobre TODAS las
   // vistas y no solo sobre las de este grupo: el agente y su navegador se pueden arrastrar
@@ -115,7 +116,7 @@ export function GroupTabStrip({ items, active, groupFocused, draggable }: {
         }
         const view = viewsById.get(keyId(key));
         if (!view) return null;
-        const title = view.title || (view.kind === "browser" ? t("browser.newTab") : view.kind === "android" ? t("android.tab") : "");
+        const title = view.title || (view.kind === "browser" ? t("browser.newTab") : view.kind === "android" ? t("android.tab") : view.kind === "ios" ? t("ios.tab") : "");
         return (
           <Fragment key={key}>
             {separator && <span className="shrink-0 self-center w-px h-4 mx-1 bg-gray-300 dark:bg-white/10" />}

@@ -18,7 +18,7 @@ mod mocks;
 mod proxy;
 mod rewrite;
 mod site;
-mod snapshot;
+pub(crate) mod snapshot;
 #[cfg(test)]
 mod test;
 

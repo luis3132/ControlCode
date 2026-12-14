@@ -627,14 +627,16 @@ dependencies = [
 
 [[package]]
 name = "controlcode"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "base64 0.22.1",
  "block2",
  "bytes",
  "cairo-rs",
  "dirs 5.0.1",
+ "dispatch2",
  "futures-util",
+ "gtk",
  "http-body-util",
  "hyper",
  "hyper-util",
@@ -644,6 +646,7 @@ dependencies = [
  "lazy_static",
  "libc",
  "notify",
+ "objc2",
  "objc2-app-kit",
  "objc2-foundation",
  "objc2-web-kit",

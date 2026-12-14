@@ -4,23 +4,26 @@ import { create } from "zustand";
 import { BoxIcon, Button, CloseIcon, CopyIcon, IconReset } from "neogestify-ui-components";
 
 import { SplitDownIcon, SplitRightIcon } from "@/app/icons";
+import { assignPage, ownerItems } from "@/features/browser/OwnerButton";
 import { refreshSessionTitle } from "@/features/sessions/sessionTitle";
 import type { PrelaunchStep } from "@/features/prelaunch/types";
 import { attachSkillsToTab, tabSkillIds } from "@/features/skills/attachSkills";
 import { registerPendingSkillSetup } from "@/features/skills/pendingSkillSetup";
 import { SkillPalette, type SkillScopeTarget } from "@/features/skills/SkillPalette";
 import { useSkillsStore } from "@/features/skills/store";
+import { frontOf } from "@/features/tabs/browserPages";
 import { currentLayout, splitGroup } from "@/features/tabs/layout/layoutStore";
 import { groupOf, isAgentKey, keyId, type SplitSide } from "@/features/tabs/layout/layoutTree";
 import { useTabsStore } from "@/features/tabs/store";
 import { SHELL_AGENT_ID, type AgentInfo, type Tab } from "@/features/tabs/types";
 import { useViewTabsStore } from "@/features/tabs/viewStore";
+import { comparablePath } from "@/features/tabs/viewTabs";
 import { NewAgentDialog } from "@/features/tabs/wizard/NewAgentDialog";
 import type { WizardResult } from "@/features/tabs/wizard/useAgentWizard";
 import { sendWhenReady } from "@/features/terminal/terminalRegistry";
 import i18n from "@/i18n";
 import { AppDialog } from "@/shared/ui/AppDialog";
-import { ContextMenu } from "@/shared/ui/ContextMenu";
+import { ContextMenu, type ContextMenuItem } from "@/shared/ui/ContextMenu";
 
 /**
  * Lo que se puede hacer con una tab desde cualquier tira —la de la barra de título o la de
@@ -94,10 +97,10 @@ export async function requestCloseItem(key: string): Promise<void> {
     closeTab(keyId(key));
     return;
   }
-  const { views, closeView } = useViewTabsStore.getState();
+  const { views, closeSlot } = useViewTabsStore.getState();
   const view = views.find((v) => v.id === keyId(key));
   if (view?.kind === "file" && view.dirty) useTabActions.setState({ closingDirty: view.id });
-  else closeView(keyId(key));
+  else closeSlot(keyId(key));
 }
 
 /**
@@ -144,12 +147,18 @@ export function TabDialogs() {
 
   const menuItems = () => {
     if (!menu) return [];
-    const split = [
+    const split: ContextMenuItem[] = [
       { key: "splitRight", label: t("tabs.split.right"), icon: <SplitRightIcon className="w-4 h-4" />, onSelect: () => splitWithItem(menu.key, "right") },
       { key: "splitDown", label: t("tabs.split.down"), icon: <SplitDownIcon className="w-4 h-4" />, onSelect: () => splitWithItem(menu.key, "down") },
     ];
     if (!isAgentKey(menu.key)) {
-      return [...split, { key: "close", label: t("btn.close"), icon: <CloseIcon className="w-4 h-4" />, danger: true, onSelect: () => requestCloseItem(menu.key) }];
+      const front = frontOf(views, keyId(menu.key));
+      if (front?.kind === "browser") {
+        const agents = tabs.filter((tab) => tab.agentId !== SHELL_AGENT_ID && comparablePath(tab.cwd) === comparablePath(front.cwd));
+        split.unshift(...ownerItems(agents, front.owner?.id ?? null,
+          { free: t("browser.owner.release"), agent: (a) => t("browser.owner.give", { agent: a }) }, (agent) => assignPage(front, agent)));
+      }
+      return [...split.map((item) => (item.key === "splitRight" && split.length > 2 ? { ...item, separator: true } : item)), { key: "close", label: t("btn.close"), icon: <CloseIcon className="w-4 h-4" />, danger: true, onSelect: () => requestCloseItem(menu.key) }];
     }
     const tab = tabs.find((x) => x.id === keyId(menu.key));
     if (!tab) return [];
@@ -183,8 +192,8 @@ export function TabDialogs() {
         icon: <CopyIcon className="w-4 h-4" />,
         onSelect: () => { duplicateWithOtherAgent(tab).catch(console.error); },
       }]),
-      { ...split[0], separator: true },
-      split[1],
+      { ...split[0]!, separator: true },
+      split[1]!,
       { key: "close", label: t("tabs.close"), icon: <CloseIcon className="w-4 h-4" />, danger: true, separator: true, onSelect: () => requestCloseItem(menu.key) },
     ];
   };

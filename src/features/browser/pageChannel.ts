@@ -21,20 +21,21 @@ interface Pending {
 export class PageChannel {
   private pending = new Map<string, Pending>();
 
-  constructor(private readonly target: () => { window: Window | null; origin: string } | null) {}
+  /** `target`: cómo hablarle a la página que hay ahora, o `null` si no hay ninguna. */
+  constructor(private readonly target: () => ((message: AppMessage) => void) | null) {}
 
   run(command: PageCommand, timeoutMs = 10_000): Promise<unknown> {
-    const target = this.target();
-    if (!target?.window) return Promise.reject(new Error("No hay ninguna página cargada en el navegador."));
+    const send = this.target();
+    if (!send) return Promise.reject(new Error("No hay ninguna página cargada en el navegador."));
     const id = crypto.randomUUID();
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(id);
         reject(new Error(`La página no respondió en ${Math.round(timeoutMs / 1000)} s. `
-          + "¿Sigue cargando, o navegó a un sitio que no pasa por el proxy?"));
+          + "¿Sigue cargando, o está colgada?"));
       }, timeoutMs);
       this.pending.set(id, { op: command.op, resolve, reject, timer });
-      target.window!.postMessage({ source: "controlcode", type: "page:run", id, command } satisfies AppMessage, target.origin);
+      send({ source: "controlcode", type: "page:run", id, command });
     });
   }
 
