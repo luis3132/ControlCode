@@ -10,6 +10,8 @@
  * Este archivo es la lógica pura (probada en `tests/viewTabs.test.ts`); el store la usa.
  */
 
+import { isFront } from "./browserPages";
+
 interface ViewBase {
   id: string;
   /** El workspace al que pertenece. La barra solo muestra las del workspace activo. */
@@ -47,7 +49,7 @@ export interface DiffView extends ViewBase {
   origPath?: string;
 }
 
-/** El agente que abrió un navegador y lo está manejando. */
+/** El agente que usa una página del navegador: la abrió él, o se la asignó la persona. */
 export interface ViewOwner {
   /** Una tab de agente de esta ventana, o una tarea de la flota. */
   kind: "tab" | "task";
@@ -59,7 +61,7 @@ export interface ViewOwner {
 export interface BrowserView extends ViewBase {
   kind: "browser";
   url: string;
-  /** Quién lo abrió, si lo abrió un agente. Ausente = lo abrió el usuario. */
+  /** De qué agente es. Ausente = es de la persona. */
   owner?: ViewOwner;
   /** El tamaño de pantalla con que se está probando. Ausente = ocupa toda la tab. Se
    *  persiste: volver a la tab es seguir probando en el mismo tamaño. */
@@ -68,6 +70,14 @@ export interface BrowserView extends ViewBase {
    *  Se persiste por lo mismo que el tamaño, y se vuelve a aplicar en cada carga —una
    *  página nueva trae sus hojas de estilo sin tocar. */
   touch?: boolean;
+  /** El zoom de la página. Ausente = 100%. */
+  zoom?: number;
+  /** El ícono del sitio, como `data:`. */
+  icon?: string;
+  /** El navegador en el que está (ver `browserPages.ts`). Ausente = es la primera del suyo. */
+  window?: string;
+  /** Está en un navegador donde se mira otra pestaña. */
+  behind?: boolean;
 }
 
 /** La pantalla de un dispositivo Android (por adb), que usan la persona y los agentes.
@@ -114,7 +124,6 @@ export function relativeTo(path: string, root: string): string {
   return p.startsWith(`${r}/`) ? path.replace(/\\/g, "/").slice(r.length + 1) : path;
 }
 
-/** La tab que ya muestra esto, si hay: abrir dos veces lo mismo enfoca, no duplica. */
 /** La tab provisoria que reemplazaría un archivo o diff abierto con un click en `cwd`: la
  *  que haya en ese workspace, salvo que tenga cambios sin guardar (esos solo existen en la
  *  tab). Los navegadores nunca son provisorios. */
@@ -125,6 +134,7 @@ export function transientToReplace(views: ViewTab[], cwd: string): ViewTab | und
   );
 }
 
+/** La tab que ya muestra esto, si hay: abrir dos veces lo mismo enfoca, no duplica. */
 export function findExisting(views: ViewTab[], wanted: ViewTarget): ViewTab | undefined {
   return views.find((v) => {
     if (v.kind !== wanted.kind || comparablePath(v.cwd) !== comparablePath(wanted.cwd)) return false;
@@ -143,10 +153,11 @@ export function findExisting(views: ViewTab[], wanted: ViewTarget): ViewTab | un
   });
 }
 
+/** Las que están en la barra de tabs: de cada navegador, solo la pestaña de adelante. */
 export function viewsOfWorkspace(views: ViewTab[], cwd: string | null): ViewTab[] {
   if (cwd === null) return [];
   const wanted = comparablePath(cwd);
-  return views.filter((v) => comparablePath(v.cwd) === wanted);
+  return views.filter((v) => comparablePath(v.cwd) === wanted && isFront(v));
 }
 
 /**
@@ -191,6 +202,15 @@ export function normalizeUrl(input: string): string | null {
   // Algo que no parece un host (sin punto ni puerto) no es una dirección.
   if (!host.includes(".") && !host.includes(":")) return null;
   return `https://${text}`;
+}
+
+/** Lo que se escribe en la barra de un navegador: una dirección o, si no lo parece, algo para
+ *  buscar. `null` si no se escribió nada. */
+export function addressToUrl(input: string): string | null {
+  const text = input.trim();
+  if (!text) return null;
+  const url = /\s/.test(text) && !/^https?:\/\//i.test(text) ? null : normalizeUrl(text);
+  return url && URL.canParse(url) ? url : `https://www.google.com/search?q=${encodeURIComponent(text)}`;
 }
 
 /** ¿Es un servidor de esta máquina? Es lo que se abre en una tab en vez del navegador del

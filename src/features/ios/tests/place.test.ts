@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 
-import { intersect, placeOf, samePlace, type Box } from "../place";
+import { intersect, type Box } from "@/shared/nativeSurface";
+
+import { placeOf, samePlace } from "../place";
 
 const box = (x: number, y: number, width: number, height: number): Box => ({ x, y, width, height });
 const windowBox = box(0, 0, 1000, 800);

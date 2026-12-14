@@ -238,7 +238,7 @@ export function Terminal({
     // haciendo. Cualquier otro va al navegador del sistema.
     const webLinksAddon = new WebLinksAddon((event, uri) => {
       event.preventDefault();
-      if (cwd && isLocalUrl(uri)) useViewTabsStore.getState().openBrowser(cwd, uri);
+      if (cwd && isLocalUrl(uri)) useViewTabsStore.getState().openLink(cwd, uri);
       else openUrl(uri).catch(console.error);
     });
 

@@ -15,6 +15,7 @@ mod ios;
 pub mod ipc;
 mod marketplace;
 mod orchestrator;
+mod pages;
 mod prelaunch;
 mod procs;
 mod preview;

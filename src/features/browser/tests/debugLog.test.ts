@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  appendBatch, appendProxy, clearConsole, consoleForAgent, currentCounts, EMPTY_LOG, filterRequests,
-  formatBytes, isFailed, MAX_CONSOLE, mergeCookies, networkForAgent, requestRows, typeOf,
+  addResponse, appendBatch, appendProxy, changeRoute, clearConsole, consoleForAgent, currentCounts, EMPTY_LOG, filterRequests,
+  formatBytes, groupRepeats, isFailed, MAX_CONSOLE, mergeCookies, networkForAgent, requestRows, sinceNavigation,
+  startDocument, typeOf,
   type DebugLog,
 } from "../debugLog";
 import type { ProxyRequest } from "../ipc";
@@ -24,6 +25,54 @@ function proxied(seq: number, patch: Partial<ProxyRequest> = {}): ProxyRequest {
     error: null, errorKind: null, websocket: false, ...patch,
   };
 }
+
+describe("el panel muestra solo lo de la dirección actual", () => {
+  const texts = (log: DebugLog) => sinceNavigation(log).console.map((e) => e.text);
+  const first = appendBatch(startDocument(EMPTY_LOG, "a", "http://x/login", 1000), batch("a", [entry({ at: 1010, text: "del login" })]));
+
+  it("al cargar otra página queda lo de esa, y lo anterior no se pierde", () => {
+    let log = startDocument(first, "b", "http://x/panel", 2000);
+    expect(texts(log)).toEqual([]);
+    log = appendBatch(log, batch("b", [entry({ at: 2010, text: "del panel" })]));
+    expect(texts(log)).toEqual(["del panel"]);
+    expect(log.console).toHaveLength(2);
+  });
+
+  it("cambiar de ruta en una SPA cuenta; el ancla, los parámetros y la misma ruta, no", () => {
+    expect(texts(changeRoute(first, "http://x/panel", 1500))).toEqual([]);
+    expect(changeRoute(first, "http://x/login?q=hola#abajo", 1500)).toBe(first);
+    expect(texts(changeRoute(first, "http://x/login#/otra", 1500))).toEqual([]);
+  });
+
+  /// La página manda en tandas: lo que logueó la ruta nueva llega después del aviso, y lo de la
+  /// vieja también puede.
+  it("reparte por cuándo pasó y no por cuándo llegó", () => {
+    let log = changeRoute(first, "http://x/panel", 1500);
+    log = appendBatch(log, batch("a", [entry({ at: 1490, text: "todavía del login" }), entry({ at: 1501, text: "del panel" })]));
+    expect(texts(log)).toEqual(["del panel"]);
+  });
+
+  it("lo último que manda una página que se va no cuenta como otra carga", () => {
+    const log = appendBatch(startDocument(first, "b", "http://x/panel", 2000), batch("a", [entry({ at: 1990, text: "chau" })]));
+    expect(log.docs.map((d) => d.doc)).toEqual(["a", "b"]);
+    expect(texts(log)).toEqual([]);
+  });
+
+  it("lo que la página no sabe de una respuesta lo pone el motor", () => {
+    const request = { at: 2100, method: "GET", url: "http://x/logo.png", status: null, type: "img", durationMs: 3, size: 1 };
+    let log = appendBatch(first, { ...batch("a", []), network: [request, { ...request, url: "http://x/api", type: "fetch", status: 201 }] });
+    log = addResponse(log, { url: "http://x/logo.png", status: 404, mime: "text/html", at: 2110 });
+    log = addResponse(log, { url: "http://x/api", status: 500, mime: "", at: 2110 });
+    // La misma dirección, pedida mucho después: no es la respuesta de aquel.
+    log = addResponse(log, { url: "http://x/logo.png", status: 200, mime: "image/png", at: 60_000 });
+    expect(requestRows(log).map((r) => r.status)).toEqual([404, 201]);
+  });
+
+  it("los repetidos seguidos son un renglón con un número", () => {
+    const log = appendBatch(EMPTY_LOG, batch("a", ["x", "x", "y", "x"].map((text) => entry({ text }))));
+    expect(groupRepeats(log.console).map((g) => `${g.entry.text}${g.count}`)).toEqual(["x2", "y1", "x1"]);
+  });
+});
 
 describe("el log sobrevive a las recargas", () => {
   /// Es la razón de que el log viva en la app: el error de la carga anterior, antes del

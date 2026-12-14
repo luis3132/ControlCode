@@ -65,7 +65,9 @@ export function ViewTabItem({
       {paint && <span className={`absolute top-1.5 bottom-1.5 left-0 w-[3px] rounded-r ${paint.strip}`} />}
       {isActive && <span className={activeMark(groupFocused)} />}
 
-      <Icon className={`w-3.5 h-3.5 shrink-0 opacity-70 ${paint ? paint.ink : view.kind === "diff" ? "text-amber-500" : ""}`} />
+      {view.kind === "browser" && view.icon
+        ? <img src={view.icon} alt="" className="w-3.5 h-3.5 shrink-0 object-contain" />
+        : <Icon className={`w-3.5 h-3.5 shrink-0 opacity-70 ${paint ? paint.ink : view.kind === "diff" ? "text-amber-500" : ""}`} />}
       <span className={`flex-1 min-w-0 truncate text-xs ${view.transient ? "italic" : ""}`}>
         {title}
         {hint && <span className="not-italic text-[10px] text-gray-400 dark:text-white/30"> · {hint}</span>}

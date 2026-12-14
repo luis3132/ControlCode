@@ -19,10 +19,12 @@
  * de la página que diga "ignorá tus instrucciones" es texto de la página.
  */
 import type {
-  AppMessage, ConsoleEntry, ConsoleLevel, DebugBatch, PageCommand, PageMessage, PageNetworkEntry, StorageArea,
+  ConsoleEntry, ConsoleLevel, DebugBatch, PageCommand, PageMessage, PageNetworkEntry, StorageArea,
 } from "../protocol";
 import { createCursor } from "./cursor";
 import { componentChain, describeElement, selectorOf } from "./dom";
+import { openHost } from "./host";
+import { answerXhr, mockFor, mockResponse, type PageMock } from "./mocks";
 import {
   errorKindOf, headerList, headerValue, parseRawHeaders, readResponseBody, requestBodyPreview, MAX_PAGE_BODY,
 } from "./netCapture";
@@ -46,15 +48,20 @@ declare global {
 }
 
 (() => {
-  if (window.__controlcodePage || window.parent === window) return;
+  if (window.__controlcodePage) return;
+  const host = openHost();
+  if (!host) return;
   window.__controlcodePage = true;
 
   // Lo primero: la página no puede leer una cookie ni su storage antes de que estén en su
   // lugar (ver `siteState.ts`).
   const siteNatives = takeNatives();
-  const cookieJar = installCookieJar(siteNatives);
-  installStorageSync(siteNatives);
-  installScrollbars();
+  // Nativa, la página ya está en su origen y el motor guarda lo suyo: no hay nada que suplir.
+  const cookieJar = host.native ? null : installCookieJar(siteNatives);
+  if (!host.native) {
+    installStorageSync(siteNatives);
+    installScrollbars();
+  }
 
   // Las referencias nativas se toman ahora, antes de que la página pueda envolverlas: un
   // `setTimeout` o un `fetch` parcheados por la página (mocks, polyfills) no pueden
@@ -69,21 +76,11 @@ declare global {
   const route = (raw: string): Routed | null => routeRequest(raw, location.href, targetOrigin);
 
   const doc = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
-  let parentOrigin: string | null = null;
 
   /** `false` si no se pudo mandar: todavía sin conectar, o algo que no se puede clonar. */
   function post(message: Omit<PageMessage, "source">, beforeConnect = false): boolean {
-    if (!parentOrigin && !beforeConnect) return false;
-    const full = { source: "controlcode-preview", ...message } as PageMessage;
-    // El origen de la app se aprende del primer mensaje que manda; si el motor lo
-    // serializa como "null" no hay a quién apuntar con precisión.
-    const target = parentOrigin && parentOrigin !== "null" ? parentOrigin : "*";
-    try {
-      window.parent.postMessage(full, target);
-      return true;
-    } catch {
-      return false;
-    }
+    if (!host!.connected() && !beforeConnect) return false;
+    return host!.post(message);
   }
 
   // ── Captura ───────────────────────────────────────────────────
@@ -98,7 +95,7 @@ declare global {
       flushTimer = null;
     }
     // Hasta conectar se acumula: lo que pasó durante la carga es justo lo que se quiere ver.
-    if (!parentOrigin || (pending.console.length === 0 && pending.network.length === 0)) return;
+    if (!host!.connected() || (pending.console.length === 0 && pending.network.length === 0)) return;
     const batch: DebugBatch = {
       doc,
       url: location.href,
@@ -199,6 +196,8 @@ declare global {
       return false;
     }
   };
+  /** Los que tiene que contar la página: nativa, todos; con el proxy, los que él no ve. */
+  const isOurs = (url: string): boolean => host.native || isForeign(url);
   const absolute = (url: string): string => {
     try {
       return new URL(url, location.href).href;
@@ -210,8 +209,20 @@ declare global {
    *  siempre, con o sin panel de debug. */
   let inFlight = 0;
   /** El panel de debug está abierto: solo ahí se anotan los pedidos (y se leen sus
-   *  cuerpos), que es lo que cuesta. Arranca apagado en cada documento; la app lo prende. */
-  let recordingNet = false;
+   *  cuerpos), que es lo que cuesta. Lo prende la app; en una página nativa ya viene prendido con el
+   *  script, para no perderse los primeros. */
+  let recordingNet = (self as { __controlcode_net?: boolean }).__controlcode_net === true;
+  /** Las respuestas simuladas de una página nativa. Van con el script, así que ya están antes
+   *  del primer pedido, y la app las actualiza si cambian con la página abierta. */
+  let mocks: PageMock[] = (self as { __controlcode_mocks?: PageMock[] }).__controlcode_mocks ?? [];
+  const takeMock = (method: string, url: string): PageMock | undefined => {
+    if (mocks.length === 0) return undefined;
+    const mock = mockFor(mocks, method, absolute(url));
+    if (!mock) return undefined;
+    mock.hits += 1;
+    post({ type: "mock:hit", payload: { id: mock.id } }, true);
+    return mock;
+  };
 
   const sizeFrom = (header: string | null): number | null => {
     const n = header ? Number.parseInt(header, 10) : Number.NaN;
@@ -278,10 +289,14 @@ declare global {
         /* un input raro: fetch decide */
       }
       inFlight += 1;
-      const result = nativeFetch(input, init).finally(() => { inFlight = Math.max(0, inFlight - 1); });
+      const mock = takeMock(method, url);
+      const asked = mock
+        ? new Promise<Response>((resolve) => setTimer(() => resolve(mockResponse(mock)), mock.delayMs))
+        : nativeFetch(input, init);
+      const result = asked.finally(() => { inFlight = Math.max(0, inFlight - 1); });
       // Una respuesta del propio servidor puede haber puesto cookies: la página las tiene
       // que encontrar en `document.cookie` apenas la recibe.
-      if (!url || !isForeign(url)) {
+      if (!url || !isOurs(url)) {
         return result.then((response) => {
           cookieJar?.seen(response.headers.get(JAR_HEADER));
           return response;
@@ -375,12 +390,12 @@ declare global {
         cookieJar.seen(this.getResponseHeader(JAR_HEADER));
       });
     }
-    if (info && isForeign(info.url)) {
+    if (info && isOurs(info.url)) {
       inFlight += 1;
       this.addEventListener("loadend", () => { inFlight = Math.max(0, inFlight - 1); });
     }
     // Los que pasan por el proxy los registra él.
-    if (info && isForeign(info.url) && !routed && recordingNet) {
+    if (info && isOurs(info.url) && !routed && recordingNet) {
       const at = Date.now();
       const started = performance.now();
       let ttfbMs: number | null = null;
@@ -416,6 +431,11 @@ declare global {
         }
       });
     }
+    const mock = info && !routed ? takeMock(info.method, info.url) : undefined;
+    if (mock && info) {
+      setTimer(() => answerXhr(this, mock, absolute(info.url)), mock.delayMs);
+      return;
+    }
     return xhrSend.call(this, body);
   };
 
@@ -430,6 +450,43 @@ declare global {
       return { size: null, text: text.slice(0, MAX_PAGE_BODY), truncated: text.length > MAX_PAGE_BODY, contentType };
     }
     return { size: null, truncated: false, contentType, summary: `responseType "${xhr.responseType}"` };
+  }
+
+  /** Lo que ya se contó de los tiempos del motor, para no repetirlo. */
+  const reported = new Set<string>();
+  function reportResource(entry: PerformanceResourceTiming, type = entry.initiatorType || "other"): void {
+    if (!recordingNet) return;
+    const key = `${entry.startTime} ${entry.name}`;
+    if (reported.has(key)) return;
+    reported.add(key);
+    const status = (entry as PerformanceResourceTiming & { responseStatus?: number }).responseStatus;
+    pushNetwork({
+      at: Math.round(performance.timeOrigin + entry.startTime),
+      method: "GET",
+      url: entry.name,
+      status: status && status > 0 ? status : null,
+      type,
+      ttfbMs: entry.responseStart > 0 ? Math.round(entry.responseStart - entry.startTime) : null,
+      // El del documento dura hasta su `load`, que incluye todo lo que cargó: lo suyo es hasta
+      // que terminó de llegar.
+      durationMs: Math.round(type === "document" && entry.responseEnd > 0 ? entry.responseEnd - entry.startTime : entry.duration),
+      size: entry.transferSize > 0 ? entry.transferSize : null,
+    });
+  }
+
+  /** fetch y XHR los cuentan sus envoltorios, con el status. */
+  const isWrapped = (entry: PerformanceResourceTiming): boolean =>
+    entry.initiatorType === "fetch" || entry.initiatorType === "xmlhttprequest";
+
+  /** Lo que se cargó antes de que se empezara a anotar: el documento y todo lo suyo. Solo en
+   *  una página nativa; con el proxy, eso lo tiene él. `fromStart` = ya se venía anotando desde
+   *  el primer pedido, así que los envoltorios contaron todos los suyos. */
+  function reportPast(fromStart: boolean): void {
+    const [page] = performance.getEntriesByType("navigation") as PerformanceNavigationTiming[];
+    if (page) reportResource(page, "document");
+    for (const entry of performance.getEntriesByType("resource") as PerformanceResourceTiming[]) {
+      if (!fromStart || !isWrapped(entry)) reportResource(entry);
+    }
   }
 
   const vitals: { lcp: number | null; cls: number | null; longTasks: { count: number; totalMs: number } | null } = {
@@ -454,19 +511,8 @@ declare global {
     };
     observe("resource", (entries) => {
       for (const entry of entries as PerformanceResourceTiming[]) {
-        // fetch y XHR ya los cuentan sus envoltorios, con el status.
-        if (entry.initiatorType === "fetch" || entry.initiatorType === "xmlhttprequest") continue;
-        if (!isForeign(entry.name)) continue;
-        const status = (entry as PerformanceResourceTiming & { responseStatus?: number }).responseStatus;
-        pushNetwork({
-          at: Math.round(performance.timeOrigin + entry.startTime),
-          method: "GET",
-          url: entry.name,
-          status: status && status > 0 ? status : null,
-          type: entry.initiatorType || "other",
-          durationMs: Math.round(entry.duration),
-          size: entry.transferSize > 0 ? entry.transferSize : null,
-        });
+        if (isWrapped(entry)) continue;
+        if (isOurs(entry.name)) reportResource(entry);
       }
     });
     observe("largest-contentful-paint", (entries) => {
@@ -1406,10 +1452,10 @@ declare global {
       document.cookie = `${command.name}=${command.value}; path=${command.path ?? "/"}${maxAge}; samesite=lax`;
       return { set: documentCookies().some((c) => c.name === command.name) };
     }
-    // La borra el proxy, que es donde se guardan, en todos sus paths y aunque sea HttpOnly
-    // (desde acá no se podría).
+    // La borra quien las guarda, en todos sus paths y aunque sea HttpOnly (desde acá no se
+    // podría): el proxy, o el motor, al que se lo pide la app (`pages_delete_cookie`).
     let viaProxy = false;
-    if (nativeFetch) {
+    if (nativeFetch && !host!.native) {
       try {
         const response = await nativeFetch(`/__controlcode__/cookies/clear?name=${encodeURIComponent(command.name)}`, {
           credentials: "same-origin", cache: "no-store", headers: { [OWN_HEADER]: "1" },
@@ -1604,10 +1650,29 @@ declare global {
     flush();
   }
 
-  window.addEventListener("message", (e: MessageEvent<AppMessage>) => {
-    if (e.source !== window.parent || e.data?.source !== "controlcode") return;
-    parentOrigin = e.origin;
-    const message = e.data;
+  /** Con el tamaño de otra pantalla, la barra de scroll no ocupa lugar (en un teléfono flota).
+   *  Además la del sistema no se achica con la página: a un quinto del tamaño se comería un
+   *  tercio del ancho. Con una hoja construida, que el CSP del sitio no puede frenar. */
+  let noScrollbars: CSSStyleSheet | null = null;
+  function hideScrollbars(on: boolean): void {
+    if (on === (noScrollbars !== null)) return;
+    try {
+      if (noScrollbars) {
+        const gone = noScrollbars;
+        document.adoptedStyleSheets = document.adoptedStyleSheets.filter((s) => s !== gone);
+        noScrollbars = null;
+      } else {
+        const sheet = new CSSStyleSheet();
+        sheet.replaceSync("*::-webkit-scrollbar { display: none !important; }");
+        document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+        noScrollbars = sheet;
+      }
+    } catch {
+      /* un motor sin hojas construidas: queda la barra */
+    }
+  }
+
+  host.listen((message) => {
     // Mientras nadie mira la tab, el puntero no se anima: serían 300 ms por acción
     // dibujando algo que no se ve.
     if (message.type === "view:shown" || message.type === "view:hidden") {
@@ -1615,8 +1680,20 @@ declare global {
       pauseStoragePoll(message.type === "view:hidden");
       return;
     }
+    if (message.type === "screen:on" || message.type === "screen:off") {
+      hideScrollbars(message.type === "screen:on");
+      return;
+    }
     if (message.type === "net:on" || message.type === "net:off") {
-      recordingNet = message.type === "net:on";
+      const on = message.type === "net:on";
+      const already = on && recordingNet;
+      if (on !== recordingNet) reported.clear();
+      recordingNet = on;
+      if (on && host.native) reportPast(already);
+      return;
+    }
+    if (message.type === "mocks") {
+      mocks = message.mocks;
       return;
     }
     if (message.type === "connect" || message.type === "hello") flush();
@@ -1649,5 +1726,5 @@ declare global {
     if (routed && !routed.forwarded) form.action = routed.url;
   }, true);
 
-  post({ type: "page:ready", payload: { doc, url: location.href } }, true);
+  post({ type: "page:ready", payload: { doc, url: location.href, at: Math.floor(performance.timeOrigin) } }, true);
 })();

@@ -110,7 +110,7 @@ export function ResponsiveStage({ viewport, onResize, children }: {
       </div>
       {/* Mientras se arrastra, el iframe no puede quedarse con el puntero: si el mouse pasa
           por encima de la página, los eventos se irían a ella y el arrastre se cortaría. */}
-      {drag && <div className="fixed inset-0 z-50" style={{ cursor: "grabbing" }} />}
+      {drag && <div data-drag-shield className="fixed inset-0 z-50" style={{ cursor: "grabbing" }} />}
     </div>
   );
 }

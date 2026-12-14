@@ -2,6 +2,7 @@ import { create } from "zustand";
 
 import { useCanvasLayer } from "@/features/canvas/placements";
 import { useCanvasStore } from "@/features/canvas/store";
+import { frontOf, isFront, slotOf } from "@/features/tabs/browserPages";
 import { useTabsStore } from "@/features/tabs/store";
 import { setViewReplacer, useViewTabsStore } from "@/features/tabs/viewStore";
 import { comparablePath } from "@/features/tabs/viewTabs";
@@ -69,7 +70,7 @@ export function workspaceOfKey(key: string): string | null {
     const tab = useTabsStore.getState().tabs.find((t) => t.id === keyId(key));
     return tab ? comparablePath(tab.cwd) : null;
   }
-  const view = useViewTabsStore.getState().views.find((v) => v.id === keyId(key));
+  const view = frontOf(useViewTabsStore.getState().views, keyId(key));
   return view ? comparablePath(view.cwd) : null;
 }
 
@@ -87,7 +88,7 @@ export function globalActiveItem(): string | null {
   if (!active) return null;
   const workspace = comparablePath(active.cwd);
   const view = views.find((v) => v.id === activeViewId && comparablePath(v.cwd) === workspace);
-  return view ? viewKey(view.id) : agentKey(active.id);
+  return view ? viewKey(slotOf(view)) : agentKey(active.id);
 }
 
 export function currentLayout(): WorkspaceLayout | null {
@@ -134,7 +135,8 @@ export function syncLayouts(force = false): void {
   const byWorkspace = new Map<string, string[]>();
   const add = (workspace: string, key: string) => byWorkspace.set(workspace, [...(byWorkspace.get(workspace) ?? []), key]);
   for (const tab of tabs) add(comparablePath(tab.cwd), agentKey(tab.id));
-  for (const view of views) add(comparablePath(view.cwd), viewKey(view.id));
+  // Un navegador con varias pestañas es una sola tab.
+  for (const view of views) if (isFront(view)) add(comparablePath(view.cwd), viewKey(slotOf(view)));
 
   const workspace = currentWorkspace();
   const active = globalActiveItem();
@@ -280,7 +282,8 @@ export function activateItem(key: string): void {
         const anchor = anchorFor(workspace);
         if (anchor) tabs.activateTab(anchor);
       }
-      views.activateView(keyId(key));
+      const view = frontOf(views.views, keyId(key));
+      if (view) views.activateView(view.id);
     }
   } finally {
     batching = false;
@@ -398,7 +401,7 @@ export function usePlacements(): Placements {
   });
   const activeViewId = useViewTabsStore((s) => {
     const view = s.views.find((v) => v.id === s.activeViewId);
-    return view && comparablePath(view.cwd) === activeCwd ? view.id : null;
+    return view && comparablePath(view.cwd) === activeCwd ? slotOf(view) : null;
   });
   // Por separado y no el store entero: el viewport cambia en cada cuadro de un paneo, y
   // eso no tiene que re-renderizar las terminales.

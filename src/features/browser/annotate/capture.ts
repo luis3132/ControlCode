@@ -3,6 +3,7 @@
  * recortar lo que es la página, y después pasar lo anotado a PNG.
  */
 import { previewCapture } from "../ipc";
+import { capturePage } from "../native/ipc";
 import { cropFor, type Box, type Point, type Size } from "./geometry";
 
 export interface FrozenPage {
@@ -48,20 +49,28 @@ async function decode(png: ArrayBuffer): Promise<CanvasImageSource & Size> {
 }
 
 /**
- * La página como se ve ahora. `page` es el iframe; `column`, lo que lo recorta.
+ * La página como se ve ahora. `page` es el iframe; `column`, lo que lo recorta. Con una página
+ * nativa, `page` es su hueco y la foto no es de la ventana sino de ella sola (`nativeId`).
  *
  * Espera dos cuadros antes de medir: lo que cambió al tocar el botón (el aviso de "marcar"
  * que se va, el selector que se apaga dentro de la página) tiene que haberse dibujado ya,
  * o saldría en la foto.
  */
-export async function freezePage(page: HTMLElement, column: HTMLElement): Promise<FrozenPage> {
+export async function freezePage(page: HTMLElement, column: HTMLElement, nativeId?: string): Promise<FrozenPage> {
   await nextFrame();
   await nextFrame();
   const pageBox = boxOf(page.getBoundingClientRect());
   const columnBox = boxOf(column.getBoundingClientRect());
   const viewport = { width: window.innerWidth, height: window.innerHeight };
-  const image = await decode(await previewCapture());
-  const crop = cropFor(pageBox, columnBox, viewport, { width: image.width, height: image.height });
+  const image = await decode(await (nativeId ? capturePage(nativeId) : previewCapture()));
+  const size = { width: image.width, height: image.height };
+  let crop = cropFor(pageBox, columnBox, viewport, size);
+  if (nativeId) {
+    // La foto empieza donde empieza la página.
+    const own = (b: Box): Box => ({ ...b, left: b.left - pageBox.left, top: b.top - pageBox.top });
+    crop = cropFor(own(pageBox), own(columnBox), { width: pageBox.width, height: pageBox.height }, size);
+    if (crop) crop.screen = { ...crop.screen, left: crop.screen.left + pageBox.left, top: crop.screen.top + pageBox.top };
+  }
   if (!crop) throw new Error("la página no está a la vista");
 
   const canvas = document.createElement("canvas");

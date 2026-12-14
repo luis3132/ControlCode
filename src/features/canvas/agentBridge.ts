@@ -1,4 +1,5 @@
 import { useTabsStore } from "@/features/tabs/store";
+import { frontOf } from "@/features/tabs/browserPages";
 import { useViewTabsStore } from "@/features/tabs/viewStore";
 import { relativeTo, type ViewOwner } from "@/features/tabs/viewTabs";
 import { useDormant } from "@/features/terminal/hibernation";
@@ -219,7 +220,7 @@ function describe(workspace: string, page: CanvasPage, owner: ViewOwner | null):
       return `- ${n.id} agent${title} tab=${n.ref}${you} "${tab?.title ?? "?"}" ${tab?.agentId ?? ""} ${agentState(n.ref!)} ${box}`;
     }
     if (n.kind === "browser") {
-      const view = views.find((v) => v.id === n.ref);
+      const view = frontOf(views, n.ref);
       const url = view?.kind === "browser" ? view.url || "(blank)" : "closed";
       const whose = view?.kind === "browser" && view.owner ? ` owned by ${view.owner.id === owner?.id ? "you" : view.owner.label}` : "";
       return `- ${n.id} browser${title} ${url}${whose} ${box}`;

@@ -636,6 +636,7 @@ dependencies = [
  "dirs 5.0.1",
  "dispatch2",
  "futures-util",
+ "gtk",
  "http-body-util",
  "hyper",
  "hyper-util",

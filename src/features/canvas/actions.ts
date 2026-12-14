@@ -72,9 +72,12 @@ export function agentsOf(workspace: string) {
   return useTabsStore.getState().tabs.filter((t) => workspaceOf(t.cwd) === workspace);
 }
 
-/** Un navegador nuevo en la página que se está mirando, centrado en la vista. */
-export async function addBrowserHere(cwd: string) {
+/** Un navegador nuevo en la página que se está mirando, centrado en la vista. Devuelve el id de
+ *  su tab. */
+export async function addBrowserHere(cwd: string): Promise<string> {
   const workspace = workspaceOf(cwd);
   const page = await activePageOf(workspace);
-  centerOn(workspace, page.id, addBrowser(cwd, page.id, ""));
+  const viewId = useViewTabsStore.getState().openBrowser(cwd, "", { activate: false });
+  centerOn(workspace, page.id, addNode(workspace, page.id, { kind: "browser", ref: viewId }));
+  return viewId;
 }

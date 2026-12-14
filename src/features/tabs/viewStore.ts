@@ -1,8 +1,9 @@
 import { create } from "zustand";
 
+import { addPage, bringToFront, detachPage, heirOf, isFront, movePage, pagesOf, slotOf } from "@/features/tabs/browserPages";
 import { useTabsStore } from "@/features/tabs/store";
 import {
-  baseName, findExisting, nextActiveAfterClose, toPersisted, transientToReplace,
+  baseName, comparablePath, findExisting, nextActiveAfterClose, toPersisted, transientToReplace,
   type AndroidView, type BrowserView, type DiffView, type FileView, type IosView, type ViewOwner, type ViewTab,
 } from "@/features/tabs/viewTabs";
 import { isMarkdownPath, prefersMarkdownPreview } from "@/features/editor/markdown";
@@ -23,8 +24,18 @@ interface ViewTabsState {
   /** Deja fija una tab provisoria. */
   pinView: (id: string) => void;
   /** Devuelve el id de la tab. `activate: false` la abre sin sacar al usuario de lo que mira;
-   *  `owner` la marca como manejada por un agente. */
-  openBrowser: (cwd: string, url?: string, opts?: { activate?: boolean; owner?: ViewOwner }) => string;
+   *  `owner` la marca como manejada por un agente; `beside` la abre como otra pestaña del
+   *  navegador de esa página; `id`, para una página que ya existe (la abrió otra). */
+  openBrowser: (cwd: string, url?: string, opts?: OpenBrowserOptions) => string;
+  /** Un enlace de afuera (la terminal): en el navegador que la persona ya tenga abierto en esa
+   *  carpeta, o en uno nuevo. */
+  openLink: (cwd: string, url: string) => void;
+  /** Mueve una pestaña adentro de su navegador. */
+  movePage: (id: string, index: number) => void;
+  /** Saca una pestaña a su propia tab. */
+  detachPage: (id: string) => void;
+  /** Cierra un navegador con todas sus pestañas (o la tab que esté en ese lugar). */
+  closeSlot: (slot: string) => void;
   /** La vista del dispositivo Android de `cwd`: la que ya hay o una nueva. Devuelve su id.
    *  `activate: false` la abre (si no estaba) sin sacar al usuario de lo que mira. */
   openAndroid: (cwd: string, opts?: { activate?: boolean }) => string;
@@ -49,6 +60,13 @@ interface ViewTabsState {
 
 interface OpenOptions {
   transient?: boolean;
+}
+
+interface OpenBrowserOptions {
+  activate?: boolean;
+  owner?: ViewOwner;
+  beside?: string;
+  id?: string;
 }
 
 /**
@@ -134,14 +152,57 @@ export const useViewTabsStore = create<ViewTabsState>((set, get) => {
       set((s) => ({ views: s.views.map((v) => (v.id === id && v.transient ? { ...v, transient: false } : v)) })),
 
     openBrowser: (cwd, url = "", opts) => {
-      const view: BrowserView = { kind: "browser", cwd, url, id: crypto.randomUUID(), title: "", owner: opts?.owner };
+      const view: BrowserView = { kind: "browser", cwd, url, id: opts?.id ?? crypto.randomUUID(), title: "", owner: opts?.owner };
       const activate = opts?.activate ?? true;
-      set((s) => ({
-        views: [...s.views, view],
-        activeViewId: activate ? view.id : s.activeViewId,
-        keepMountedIds: activate ? s.keepMountedIds : [...s.keepMountedIds, view.id],
-      }));
+      set((s) => {
+        const opener = opts?.beside ? s.views.find((v) => v.id === opts.beside) : undefined;
+        // En el navegador de otra página se pone adelante, pero la atención de la persona se
+        // mueve solo si ya estaba ahí: la página de un agente que abre otra por su cuenta no
+        // trae su navegador a la vista.
+        const looking = !opener || s.views.some((v) => v.id === s.activeViewId && slotOf(v) === slotOf(opener));
+        return {
+          views: opener ? addPage(s.views, view, opener.id, activate) : [...s.views, view],
+          activeViewId: activate && looking ? view.id : s.activeViewId,
+          keepMountedIds: activate && looking ? s.keepMountedIds : [...s.keepMountedIds, view.id],
+        };
+      });
       return view.id;
+    },
+
+    openLink: (cwd, url) => {
+      const { views, activateView, openBrowser } = get();
+      const mine = views.filter((v): v is BrowserView => v.kind === "browser" && !v.owner && comparablePath(v.cwd) === comparablePath(cwd));
+      const same = mine.find((v) => v.url === url);
+      if (same) activateView(same.id);
+      else {
+        const beside = mine.filter(isFront).pop();
+        const id = openBrowser(cwd, url, { beside: beside?.id });
+        activateView(id);
+      }
+    },
+
+    movePage: (id, index) => set((s) => ({ views: movePage(s.views, id, index) })),
+
+    detachPage: (id) => {
+      const views = detachPage(get().views, id, crypto.randomUUID());
+      if (views !== get().views) set({ views, activeViewId: id });
+    },
+
+    closeSlot: (slot) => {
+      const pages = pagesOf(get().views, slot);
+      if (pages.length === 0) {
+        get().closeView(slot);
+        return;
+      }
+      // Primero las de atrás: así la de adelante, al cerrarse, no deja a ninguna en su lugar.
+      const behind = new Set(pages.filter((v) => v.behind).map((v) => v.id));
+      if (behind.size > 0) {
+        set((s) => ({
+          views: s.views.filter((v) => !behind.has(v.id)),
+          keepMountedIds: s.keepMountedIds.filter((k) => !behind.has(k)),
+        }));
+      }
+      for (const v of pages) if (!behind.has(v.id)) get().closeView(v.id);
     },
 
     openAndroid: (cwd, opts) => {
@@ -185,15 +246,20 @@ export const useViewTabsStore = create<ViewTabsState>((set, get) => {
     keepMounted: (id) =>
       set((s) => (s.keepMountedIds.includes(id) ? s : { keepMountedIds: [...s.keepMountedIds, id] })),
 
-    activateView: (id) => set({ activeViewId: id }),
+    activateView: (id) => set((s) => ({ activeViewId: id, views: bringToFront(s.views, id) })),
     showTerminal: () => set({ activeViewId: null }),
 
     closeView: (id) =>
-      set((s) => ({
-        activeViewId: nextActiveAfterClose(s.views, id, s.activeViewId),
-        views: s.views.filter((v) => v.id !== id),
-        keepMountedIds: s.keepMountedIds.filter((k) => k !== id),
-      })),
+      set((s) => {
+        // En un navegador con más pestañas, la vecina pasa adelante y la tab sigue ahí.
+        const heir = heirOf(s.views, id);
+        const views = heir ? bringToFront(s.views, heir.id) : s.views;
+        return {
+          activeViewId: heir && s.activeViewId === id ? heir.id : nextActiveAfterClose(s.views, id, s.activeViewId),
+          views: views.filter((v) => v.id !== id),
+          keepMountedIds: s.keepMountedIds.filter((k) => k !== id),
+        };
+      }),
 
     updateView: (id, patch) =>
       set((s) => ({ views: s.views.map((v) => (v.id === id ? ({ ...v, ...patch } as ViewTab) : v)) })),

@@ -7,6 +7,7 @@ import { BrowserTab } from "@/features/browser/BrowserTab";
 import { DiffTab } from "@/features/editor/DiffTab";
 import { FileTab } from "@/features/editor/FileTab";
 import { IosTab } from "@/features/ios/IosTab";
+import { isFront, slotOf } from "@/features/tabs/browserPages";
 import { focusGroup, focusPlacement, placeStyle, usePlacements, type Rect } from "@/features/tabs/layout/layoutStore";
 import { viewKey } from "@/features/tabs/layout/layoutTree";
 import { useViewTabsStore } from "@/features/tabs/viewStore";
@@ -30,7 +31,8 @@ export function ViewTabsHost() {
   const lastRect = useRef(new Map<string, Rect | null>());
 
   const [seen, setSeen] = useState<Set<string>>(new Set());
-  const visibleIds = views.filter((v) => visible.has(viewKey(v.id))).map((v) => v.id);
+  // De un navegador se ve solo la pestaña de adelante.
+  const visibleIds = views.filter((v) => isFront(v) && visible.has(viewKey(slotOf(v)))).map((v) => v.id);
   const unseen = visibleIds.filter((id) => !seen.has(id)).join("|");
   useEffect(() => {
     if (unseen) setSeen((prev) => new Set([...prev, ...unseen.split("|")]));
@@ -61,12 +63,12 @@ export function ViewTabsHost() {
   return (
     <div style={{ position: "absolute", inset: 0, zIndex: 5, pointerEvents: "none" }}>
       {views.map((view) => {
-        const key = viewKey(view.id);
-        const placement = visible.get(key);
+        const key = viewKey(slotOf(view));
+        const placement = isFront(view) ? visible.get(key) : undefined;
         const shown = placement !== undefined;
         if (!shown && !seen.has(view.id) && !keepMountedIds.includes(view.id)) return null;
         if (placement) lastRect.current.set(key, placement.rect);
-        const focused = key === focusedItem && onWorkspace;
+        const focused = shown && key === focusedItem && onWorkspace;
         return (
           <div
             key={view.id}

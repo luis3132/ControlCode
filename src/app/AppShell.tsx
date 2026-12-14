@@ -234,7 +234,7 @@ export function AppShell() {
       <SyncRunner />
       {/* Los avisos de la esquina, apilados: un permiso pendiente arriba de la versión
           nueva, sin taparse entre ellos. */}
-      <div className="fixed bottom-4 right-4 z-40 flex flex-col items-end gap-2 pointer-events-none
+      <div data-over-page-children className="fixed bottom-4 right-4 z-40 flex flex-col items-end gap-2 pointer-events-none
         [&>*]:pointer-events-auto">
         <ApprovalToast />
         <UpdateNotifier />

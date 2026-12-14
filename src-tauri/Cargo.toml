@@ -99,7 +99,9 @@ libc = "0.2"
 # con la MISMA versión que ya trae wry: el handle que entrega Tauri es de ese crate, y con
 # otra versión serían tipos distintos que no se pueden pasar de uno al otro.
 [target.'cfg(target_os = "linux")'.dependencies]
-webkit2gtk = "2.0"
+# `v2_40` (la pide wry igual): `evaluate_javascript`, para el navegador de las tabs (ver pages).
+webkit2gtk = { version = "2.0", features = ["v2_40"] }
+gtk = "0.18"
 # `png`: la captura llega como superficie de cairo y se escribe como PNG sin otro crate.
 cairo-rs = { version = "0.18", features = ["png"] }
 

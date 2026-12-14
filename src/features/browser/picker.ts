@@ -1,16 +1,16 @@
 /**
  * Selector de elementos. NO es parte del bundle de la app: se compila a un script suelto
- * (`import pickerScript from "./picker.ts?script"`) y el proxy de la vista previa lo
- * inyecta en cada página HTML del proyecto.
+ * (`import pickerScript from "./picker.ts?script"`) que va adentro de cada página.
  *
- * Vive adentro del iframe, así que ve la página; la app no puede (es otro origen). Todo lo
- * que sabe lo cuenta por `postMessage`, y solo actúa cuando la app se lo pide.
+ * Desde ahí ve la página; la app no puede. Todo lo que sabe lo cuenta por el canal de
+ * `page/host.ts`, y solo actúa cuando la app se lo pide.
  *
  * Se empaqueta como script suelto, así que lo que importa viaja adentro: nada de acá puede
  * depender de la app.
  */
 import { componentOf, describeElement, selectorOf } from "./page/dom";
-import type { AppMessage, PageMessage, PickedElement } from "./protocol";
+import { openHost } from "./page/host";
+import type { PickedElement } from "./protocol";
 
 declare global {
   interface Window {
@@ -24,29 +24,18 @@ declare global {
 (() => {
   // Fuera de un iframe (alguien abrió la URL del proxy en su navegador) no hay app con
   // quien hablar.
-  if (window.__controlcodePicker || window.parent === window) return;
+  if (window.__controlcodePicker) return;
+  const host = openHost();
+  if (!host) return;
   window.__controlcodePicker = true;
 
   const ATTRIBUTES = ["role", "aria-label", "name", "type", "href", "src", "alt", "placeholder", "title", "data-testid"];
   const MARK = "data-controlcode-picker";
 
-  let parentOrigin: string | null = null;
   let active = false;
   let current: Element | null = null;
   let box: HTMLDivElement | null = null;
   let label: HTMLDivElement | null = null;
-
-  function post(message: Omit<PageMessage, "source">) {
-    const full = { source: "controlcode-preview", ...message } as PageMessage;
-    // El origen de la app se aprende del primer mensaje que manda. Hasta entonces (o si el
-    // motor lo serializa como "null") no hay a quién apuntar con precisión.
-    const target = parentOrigin && parentOrigin !== "null" ? parentOrigin : "*";
-    try {
-      window.parent.postMessage(full, target);
-    } catch {
-      window.parent.postMessage(full, "*");
-    }
-  }
 
   function overlay(): { box: HTMLDivElement; label: HTMLDivElement } {
     if (box && label) return { box, label };
@@ -146,7 +135,7 @@ declare global {
     // Con Shift se sigue eligiendo: es la forma de juntar varios antes de mandarlos.
     const keepPicking = e.shiftKey;
     window.__controlcodeLastPick = el;
-    post({ type: "pick:selected", payload: { element: snapshot(el), keepPicking } });
+    host.post({ type: "pick:selected", payload: { element: snapshot(el), keepPicking } });
     if (!keepPicking) setActive(false);
   }, true);
 
@@ -154,7 +143,7 @@ declare global {
     if (active && e.key === "Escape") {
       swallow(e);
       setActive(false);
-      post({ type: "pick:cancel" });
+      host.post({ type: "pick:cancel" });
     }
   }, true);
 
@@ -162,28 +151,28 @@ declare global {
   window.addEventListener("scroll", reposition, true);
   window.addEventListener("resize", reposition);
 
-  window.addEventListener("message", (e: MessageEvent<AppMessage>) => {
-    if (e.source !== window.parent || e.data?.source !== "controlcode") return;
-    parentOrigin = e.origin;
-    switch (e.data.type) {
+  host.listen((message) => {
+    switch (message.type) {
       case "pick:on": setActive(true); break;
       case "pick:off": setActive(false); break;
       case "history:back": history.back(); break;
       case "history:forward": history.forward(); break;
-      case "hello": reportNav(); break;
+      case "hello": reportNav(null); break;
     }
   });
 
   // Dónde está parada la página, para la barra de direcciones. Una SPA navega sin
   // recargar, así que también se escucha `pushState` y compañía.
-  function reportNav() {
-    post({ type: "nav", payload: { url: location.href, title: document.title } });
+  // `at` es cuándo cambió, no cuándo se avisa: lo que la ruta nueva logueó mientras tanto es suyo.
+  function reportNav(at: unknown) {
+    host!.post({ type: "nav", payload: { url: location.href, title: document.title, at: typeof at === "number" ? at : Date.now() } });
   }
   for (const method of ["pushState", "replaceState"] as const) {
     const original = history[method];
     history[method] = function (this: History, ...args: Parameters<History["pushState"]>) {
+      const at = Date.now();
       const result = original.apply(this, args);
-      setTimeout(reportNav, 0);
+      setTimeout(reportNav, 0, at);
       return result;
     };
   }
@@ -191,5 +180,5 @@ declare global {
   window.addEventListener("hashchange", reportNav);
   window.addEventListener("load", reportNav);
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", reportNav);
-  else reportNav();
+  else reportNav(null);
 })();

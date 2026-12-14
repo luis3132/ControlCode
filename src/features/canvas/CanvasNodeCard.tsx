@@ -11,6 +11,7 @@ import { agentIcon } from "@/features/agents/agentIcons";
 import { agentPaint } from "@/features/browser/agentPaint";
 import { useDormant, useHibernation } from "@/features/terminal/hibernation";
 import { useTabsStore } from "@/features/tabs/store";
+import { frontOf } from "@/features/tabs/browserPages";
 import { useViewTabsStore } from "@/features/tabs/viewStore";
 
 import { agentsOf, centerOn, focusNode, placementKey } from "./actions";
@@ -50,7 +51,7 @@ export const CanvasNodeCard = memo(function CanvasNodeCard({ data, selected }: N
   const { node, workspace, pageId, live, inert, pages } = data;
   const tab = useTabsStore((s) => (node.kind === "agent" ? s.tabs.find((x) => x.id === node.ref) : undefined));
   const view = useViewTabsStore((s) => {
-    const found = node.kind === "browser" ? s.views.find((v) => v.id === node.ref) : undefined;
+    const found = node.kind === "browser" ? frontOf(s.views, node.ref) : undefined;
     return found?.kind === "browser" ? found : undefined;
   });
   const dormant = useDormant((s) => (node.ref ? s.ids.has(node.ref) : false));

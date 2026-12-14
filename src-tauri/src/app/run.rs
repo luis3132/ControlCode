@@ -174,6 +174,23 @@ pub fn run() {
             crate::updates::update_restart,
             crate::forge::forge_create_release,
             // Tabs de navegador (proxy con selector de elementos)
+            crate::pages::pages_supported,
+            crate::pages::pages_reset,
+            crate::pages::pages_open,
+            crate::pages::pages_place,
+            crate::pages::pages_navigate,
+            crate::pages::pages_history,
+            crate::pages::pages_stop,
+            crate::pages::pages_focus,
+            crate::pages::pages_post,
+            crate::pages::pages_devtools,
+            crate::pages::pages_find,
+            crate::pages::pages_watch,
+            crate::pages::pages_capture,
+            crate::pages::pages_cookies,
+            crate::pages::pages_delete_cookies,
+            crate::pages::pages_script,
+            crate::pages::pages_close,
             crate::preview::preview_resolve,
             crate::preview::preview_network,
             crate::preview::preview_set_recording,
@@ -339,6 +356,8 @@ pub fn run() {
                 let _ = window.app_handle().emit("cc-workspace-changed", ());
                 // Su panel ya no va a pedir dejar de vigilar: se suelta acá.
                 crate::explorer::watch::forget_window(window.label());
+                // Ni las páginas de su navegador, que las cierren.
+                crate::pages::close_all(window.app_handle(), window.label());
                 // Sus terminales no van a pedir que las maten: se matan acá.
                 crate::terminal::kill_window_ptys_later(window.label().to_string());
                 // Ni a cerrar sus pantallas de iOS: un iPhone seguiría espejando para nadie.

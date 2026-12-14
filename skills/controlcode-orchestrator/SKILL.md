@@ -745,8 +745,8 @@ MCP tool; use the CLI for it only if you don't have that tool.
 
 ## The project browser
 
-Each project has a browser inside the app, loaded through a local proxy, that the user sees
-too. Agents drive it through the `browser_*` MCP tools (see [MCP tools](#mcp-tools)).
+Each project has a browser inside the app that the user sees too: a native page on Linux, one
+loaded through a local proxy on Windows and macOS. Agents drive it through the `browser_*` MCP tools (see [MCP tools](#mcp-tools)).
 `ccode browser run --json-args '{"cwd":"...","request":{"op":"snapshot"}}'` is the same path,
 for when you don't have those tools: `op` is the tool name without `browser_`.
 

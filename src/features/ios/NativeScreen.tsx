@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 
 import { agentPaint } from "@/features/browser/agentPaint";
+import { boxOf, clippingAncestors, coversOf, type Box } from "@/shared/nativeSurface";
 
 import { iosAttach, iosDetach, iosMark, iosPlace } from "./ipc";
-import { boxOf, clippingAncestors, coversOf, placeOf, sameBox, samePlace, type Box, type Place } from "./place";
+import { placeOf, sameBox, samePlace, type Place } from "./place";
 import type { ShownTouch } from "./store";
 
 /** Cada cuánto se busca qué hay por encima (el lugar se mide en cada cuadro). */
@@ -64,7 +65,7 @@ export function NativeScreen({ udid, radius, shown, touches, onError }: {
       const now = performance.now();
       if (visible && (dirty || !sameBox(rect, coveredRect)) && now - coveredAt > COVER_MS) {
         if (dirty) clips = clippingAncestors(el);
-        covers = coversOf(el, rect);
+        covers = coversOf(el, rect, true);
         coveredRect = rect;
         coveredAt = now;
         dirty = false;

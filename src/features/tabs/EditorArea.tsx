@@ -342,6 +342,7 @@ function TabDragOverlay() {
     <div style={{ position: "fixed", inset: 0, zIndex: 2147483000, pointerEvents: "none", cursor: "grabbing" }}>
       {target?.kind === "zone" && (
         <div
+          data-over-page
           className="rounded-md border-2 border-accent-500/70 bg-accent-500/15 transition-all duration-100"
           style={{ position: "fixed", left: target.rect.left, top: target.rect.top, width: target.rect.width, height: target.rect.height }}
         />
@@ -350,6 +351,7 @@ function TabDragOverlay() {
         <div className="bg-accent-500" style={{ position: "fixed", left: target.lineX - 1, top: target.top + 6, width: 2, height: target.height - 12 }} />
       )}
       <div
+        data-over-page
         className="max-w-56 truncate px-2.5 py-1 rounded-md text-xs shadow-lg bg-gray-900 text-white dark:bg-white dark:text-gray-900"
         style={{ position: "fixed", left: drag.x + 14, top: drag.y + 14 }}
       >
