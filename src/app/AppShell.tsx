@@ -36,6 +36,7 @@ import { AskDialog } from "@/features/ask/AskDialog";
 import { useAgentsStore } from "@/features/agents/store";
 import { initCliBridge } from "@/features/orchestrator/cliBridge";
 import { initAndroidEvents } from "@/features/android/store";
+import { initIosEvents } from "@/features/ios/store";
 import { useFleetEvents } from "@/features/runs/useFleetEvents";
 import { useProcessEvents } from "@/features/processes/useProcessEvents";
 import { initNotifications } from "@/features/notifications/watch";
@@ -131,6 +132,7 @@ export function AppShell() {
   // que solo el frontend puede resolver (crear/cerrar tabs).
   useEffect(() => initCliBridge(), []);
   useEffect(() => initAndroidEvents(), []);
+  useEffect(() => initIosEvents(), []);
   // Los avisos de la campana y el punto de "terminó" de las tabs: escuchan los stores de
   // siempre y comparan cada cambio con el anterior.
   useEffect(() => initNotifications(), []);

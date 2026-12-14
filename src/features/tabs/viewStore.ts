@@ -3,7 +3,7 @@ import { create } from "zustand";
 import { useTabsStore } from "@/features/tabs/store";
 import {
   baseName, findExisting, nextActiveAfterClose, toPersisted, transientToReplace,
-  type AndroidView, type BrowserView, type DiffView, type FileView, type ViewOwner, type ViewTab,
+  type AndroidView, type BrowserView, type DiffView, type FileView, type IosView, type ViewOwner, type ViewTab,
 } from "@/features/tabs/viewTabs";
 import { isMarkdownPath, prefersMarkdownPreview } from "@/features/editor/markdown";
 import { isInside, remapPath } from "@/features/explorer/paths";
@@ -28,6 +28,8 @@ interface ViewTabsState {
   /** La vista del dispositivo Android de `cwd`: la que ya hay o una nueva. Devuelve su id.
    *  `activate: false` la abre (si no estaba) sin sacar al usuario de lo que mira. */
   openAndroid: (cwd: string, opts?: { activate?: boolean }) => string;
+  /** Lo mismo, con la vista de los simuladores y iPhone. */
+  openIos: (cwd: string, opts?: { activate?: boolean }) => string;
   keepMounted: (id: string) => void;
   activateView: (id: string) => void;
   /** Volver a la terminal. */
@@ -35,7 +37,7 @@ interface ViewTabsState {
   closeView: (id: string) => void;
   updateView: (
     id: string,
-    patch: Partial<Omit<FileView, "kind" | "id">> | Partial<Omit<BrowserView, "kind" | "id">> | Partial<Omit<AndroidView, "kind" | "id">>
+    patch: Partial<Omit<FileView, "kind" | "id">> | Partial<Omit<BrowserView, "kind" | "id">> | Partial<Omit<AndroidView, "kind" | "id">> | Partial<Omit<IosView, "kind" | "id">>
   ) => void;
   /** Un archivo o carpeta cambió de lugar: las tabs de lo que estaba ahí lo siguen. */
   retargetPath: (from: string, to: string) => void;
@@ -153,6 +155,25 @@ export const useViewTabsStore = create<ViewTabsState>((set, get) => {
         return existing.id;
       }
       const view: AndroidView = { kind: "android", cwd, id: crypto.randomUUID(), title: "" };
+      set((s) => ({
+        views: [...s.views, view],
+        activeViewId: activate ? view.id : s.activeViewId,
+        keepMountedIds: activate ? s.keepMountedIds : [...s.keepMountedIds, view.id],
+      }));
+      return view.id;
+    },
+
+    openIos: (cwd, opts) => {
+      const activate = opts?.activate ?? true;
+      const existing = findExisting(get().views, { kind: "ios", cwd });
+      if (existing) {
+        set((s) => ({
+          activeViewId: activate ? existing.id : s.activeViewId,
+          keepMountedIds: activate || s.keepMountedIds.includes(existing.id) ? s.keepMountedIds : [...s.keepMountedIds, existing.id],
+        }));
+        return existing.id;
+      }
+      const view: IosView = { kind: "ios", cwd, id: crypto.randomUUID(), title: "" };
       set((s) => ({
         views: [...s.views, view],
         activeViewId: activate ? view.id : s.activeViewId,

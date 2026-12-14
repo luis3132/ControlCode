@@ -3,10 +3,11 @@ import { useTranslation } from "react-i18next";
 import { Button, AddIcon, Tooltip } from "neogestify-ui-components";
 
 import { WindowLights } from "@/app/WindowLights";
-import { CanvasIcon, GlobeIcon, PhoneIcon, SplitRightIcon } from "@/app/icons";
+import { CanvasIcon, GlobeIcon, IphoneIcon, PhoneIcon, SplitRightIcon } from "@/app/icons";
 import { useHasAdb } from "@/features/android/store";
 import { addBrowserHere, toggleCanvas } from "@/features/canvas/actions";
 import { useCanvasStore } from "@/features/canvas/store";
+import { useHasIos } from "@/features/ios/store";
 import { NotificationBell } from "@/features/notifications/NotificationBell";
 import { GroupTabStrip } from "@/features/tabs/GroupTabStrip";
 import { splitGroup, useWorkspaceLayout } from "@/features/tabs/layout/layoutStore";
@@ -49,6 +50,9 @@ export function TabBar({ showLights = false }: { showLights?: boolean }) {
   const openAndroid = useViewTabsStore((s) => s.openAndroid);
   // Sin adb no hay dispositivo que mostrar: el botón ni aparece.
   const hasAdb = useHasAdb();
+  const openIos = useViewTabsStore((s) => s.openIos);
+  // Lo mismo si no es una Mac con Xcode.
+  const hasIos = useHasIos();
   const layout = useWorkspaceLayout();
 
   const activeTab = tabs.find((tab) => tab.id === activeTabId);
@@ -166,6 +170,21 @@ export function TabBar({ showLights = false }: { showLights?: boolean }) {
                 className={BAR_BUTTON}
               >
                 <PhoneIcon className="w-[15px] h-[15px]" />
+              </Button>
+            </Tooltip>
+          )}
+          {activeTab && hasIos && (
+            <Tooltip content={t("tabs.newIos")} placement="bottom">
+              <Button variant="icon"
+                onClick={() => {
+                  openIos(activeTab.cwd);
+                  navigate("/workspace");
+                }}
+                aria-label={t("tabs.newIos")}
+                data-tauri-drag-region="false"
+                className={BAR_BUTTON}
+              >
+                <IphoneIcon className="w-[15px] h-[15px]" />
               </Button>
             </Tooltip>
           )}

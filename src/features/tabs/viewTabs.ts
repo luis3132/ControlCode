@@ -1,5 +1,5 @@
 /**
- * Las tabs que no son agentes: un archivo, un diff, un navegador o un dispositivo Android.
+ * Las tabs que no son agentes: un archivo, un diff, un navegador o un dispositivo Android o iOS.
  *
  * Viven en la misma barra que los agentes porque son la misma forma de trabajar —abrir
  * algo al lado de lo que está haciendo el agente y volver con un click—, pero NO son
@@ -79,7 +79,15 @@ export interface AndroidView extends ViewBase {
   serial?: string | null;
 }
 
-export type ViewTab = FileView | DiffView | BrowserView | AndroidView;
+/** La pantalla de un simulador de iOS o de un iPhone (solo en macOS). Una por workspace, como
+ *  la de Android (ver `features/ios`). */
+export interface IosView extends ViewBase {
+  kind: "ios";
+  /** El elegido. Ausente = el primero que esté encendido. */
+  udid?: string | null;
+}
+
+export type ViewTab = FileView | DiffView | BrowserView | AndroidView | IosView;
 
 /** Qué muestra una tab, sin su identidad. `Omit` a secas no reparte sobre la unión. */
 export type ViewTarget = ViewTab extends infer V ? (V extends ViewTab ? Omit<V, "id" | "title"> : never) : never;
@@ -129,6 +137,7 @@ export function findExisting(views: ViewTab[], wanted: ViewTarget): ViewTab | un
     }
     // El dispositivo es uno solo por workspace: lo comparten la persona y sus agentes.
     if (v.kind === "android" && wanted.kind === "android") return true;
+    if (v.kind === "ios" && wanted.kind === "ios") return true;
     // Navegadores puede haber varios a propósito: dos pantallas del mismo proyecto.
     return false;
   });
@@ -209,13 +218,13 @@ export function viewLabels(views: ViewTab[]): Map<string, { title: string; hint:
   const clashKey = (v: ViewTab) => `${v.kind}:${v.title}`;
   const byTitle = new Map<string, ViewTab[]>();
   for (const v of views) {
-    if (v.kind === "browser" || v.kind === "android") continue;
+    if (v.kind === "browser" || v.kind === "android" || v.kind === "ios") continue;
     const list = byTitle.get(clashKey(v)) ?? [];
     list.push(v);
     byTitle.set(clashKey(v), list);
   }
   for (const v of views) {
-    if (v.kind === "browser" || v.kind === "android") {
+    if (v.kind === "browser" || v.kind === "android" || v.kind === "ios") {
       out.set(v.id, { title: v.title, hint: null });
       continue;
     }

@@ -121,6 +121,36 @@ export function PhoneIcon({ className }: IconProps) {
   );
 }
 
+/** Un iPhone: el mismo teléfono, con la isla arriba. */
+export function IphoneIcon({ className }: IconProps) {
+  return (
+    <svg {...BASE} className={className}>
+      <rect x="6.5" y="2.5" width="11" height="19" rx="3" />
+      <path d="M10.75 5.5h2.5" />
+    </svg>
+  );
+}
+
+/** Cámara: sacar una captura. */
+export function CameraIcon({ className }: IconProps) {
+  return (
+    <svg {...BASE} className={className}>
+      <path d="M4 8.5h3.5L9 6h6l1.5 2.5H20a1 1 0 011 1V18a1 1 0 01-1 1H4a1 1 0 01-1-1V9.5a1 1 0 011-1z" />
+      <circle cx="12" cy="13.5" r="3.2" />
+    </svg>
+  );
+}
+
+/** Candado: bloquear el teléfono. */
+export function LockIcon({ className }: IconProps) {
+  return (
+    <svg {...BASE} className={className}>
+      <rect x="5.5" y="10.5" width="13" height="9.5" rx="2" />
+      <path d="M8.5 10.5V8a3.5 3.5 0 017 0v2.5" />
+    </svg>
+  );
+}
+
 /** Los tres botones de navegación de Android: atrás (triángulo), inicio (círculo) y
  *  recientes (cuadrado), como se dibujan en el teléfono. */
 export function NavBackIcon({ className }: IconProps) {

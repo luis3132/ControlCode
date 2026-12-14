@@ -6,6 +6,7 @@ import { agentIsActing } from "@/features/browser/agentFocusGuard";
 import { BrowserTab } from "@/features/browser/BrowserTab";
 import { DiffTab } from "@/features/editor/DiffTab";
 import { FileTab } from "@/features/editor/FileTab";
+import { IosTab } from "@/features/ios/IosTab";
 import { focusGroup, focusPlacement, placeStyle, usePlacements, type Rect } from "@/features/tabs/layout/layoutStore";
 import { viewKey } from "@/features/tabs/layout/layoutTree";
 import { useViewTabsStore } from "@/features/tabs/viewStore";
@@ -85,6 +86,7 @@ export function ViewTabsHost() {
             {view.kind === "diff" && <DiffTab view={view} active={shown && onWorkspace} />}
             {view.kind === "browser" && <BrowserTab view={view} active={focused} shown={shown && onWorkspace && docVisible} />}
             {view.kind === "android" && <DeviceTab view={view} shown={shown && onWorkspace && docVisible} />}
+            {view.kind === "ios" && <IosTab view={view} shown={shown && onWorkspace && docVisible} />}
           </div>
         );
       })}
