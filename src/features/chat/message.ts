@@ -1,5 +1,5 @@
 /** El mensaje que sale (texto, imágenes) y los comandos de `/`. Puro, para poder probarlo. */
-import type { Outgoing } from "./types";
+import type { ChatItem, Outgoing, PermissionMode } from "./types";
 
 /** Los bloques de contenido de la API para un mensaje. */
 export function buildContent(msg: Outgoing): Record<string, unknown>[] {
@@ -209,4 +209,26 @@ export function modelLabel(model: string | null): string | null {
   if (!m) return model;
   const name = m[1]!.charAt(0).toUpperCase() + m[1]!.slice(1);
   return m[3] ? `${name} ${m[2]}.${m[3]}` : `${name} ${m[2]}`;
+}
+
+/**
+ * Shift+Tab, como en Claude Code: normal → aceptar ediciones → plan → normal. Saltarse los
+ * permisos no entra en la vuelta (ahí se llega a propósito, desde el menú); desde ahí,
+ * Shift+Tab vuelve a normal.
+ */
+export function nextMode(mode: PermissionMode): PermissionMode {
+  const cycle: PermissionMode[] = ["default", "acceptEdits", "plan"];
+  const i = cycle.indexOf(mode);
+  return i < 0 ? "default" : cycle[(i + 1) % cycle.length]!;
+}
+
+/** Lo que la persona escribió en esta conversación, del más viejo al más nuevo y sin
+ *  repetir uno igual al anterior: es lo que recorren ↑ y ↓, como en Claude Code. */
+export function promptHistory(items: ChatItem[]): string[] {
+  const out: string[] = [];
+  for (const item of items) {
+    const text = item.kind === "user" ? item.text : item.kind === "command" ? `/${item.name}${item.args ? ` ${item.args}` : ""}` : null;
+    if (text && text.trim() && out[out.length - 1] !== text) out.push(text);
+  }
+  return out;
 }

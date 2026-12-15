@@ -13,11 +13,12 @@ import { registerComposer } from "./bridge";
 import { agentEfforts, chatModels } from "./ipc";
 
 import {
-  mergeCommands, modelChoices, modelLabel, modelShownAs, slashAction, slashMenu, slashQuery, type BuiltinCommand,
+  mergeCommands, modelChoices, nextMode, promptHistory, modelLabel, modelShownAs, slashAction, slashMenu, slashQuery, type BuiltinCommand,
   type CommandSet, type SlashEntry,
 } from "./message";
 import { loadCommands, loadSeenModels } from "./prefs";
 import { useDescribedCommands } from "./slashCommands";
+import { applyMention, mentionQuery, rankFiles, useProjectFiles } from "./fileMention";
 import { switchToTerminal } from "./switchMode";
 import { sendWhenReady } from "@/features/terminal/terminalRegistry";
 import { useChatStore } from "./store";
@@ -62,6 +63,14 @@ export function Composer({ tab, isActive }: { tab: Tab; isActive: boolean }) {
   const store = useChatStore.getState();
   const ref = useRef<HTMLTextAreaElement>(null);
   const [menuIndex, setMenuIndex] = useState(0);
+  /** Dónde está el cursor: el menú de `@` sale de lo escrito justo antes. */
+  const [caret, setCaret] = useState(0);
+  /** El `@` (por dónde empieza) cuyo menú se cerró con Escape: no se vuelve a abrir solo. */
+  const [mentionClosed, setMentionClosed] = useState<number | null>(null);
+  /** Recorriendo con ↑/↓ lo que ya se mandó: en cuál está, y lo que había escrito antes de
+   *  empezar (vuelve al pasar el último). `null` = escribiendo. */
+  const [histPos, setHistPos] = useState<number | null>(null);
+  const beforeHistory = useRef("");
   const [modelOpen, setModelOpen] = useState(false);
   const [modeOpen, setModeOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
@@ -122,7 +131,30 @@ export function Composer({ tab, isActive }: { tab: Tab; isActive: boolean }) {
 
   const query = slashQuery(c.draft);
   const menu = useMemo(() => (query === null ? [] : slashMenu(query, commands)), [query, commands]);
-  useEffect(() => setMenuIndex(0), [query]);
+
+  // `@`: los archivos del proyecto, como en Claude Code.
+  const at = query === null ? mentionQuery(c.draft, Math.min(caret, c.draft.length)) : null;
+  const mentionOpen = at !== null && at.start !== mentionClosed;
+  const files = useProjectFiles(tab.cwd, mentionOpen);
+  const fileMenu = useMemo(
+    () => (mentionOpen && at ? rankFiles(files, at.query, 30) : []),
+    // `at` cambia de objeto en cada render: cuentan su consulta y dónde empieza.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [files, mentionOpen, at?.query, at?.start]
+  );
+  const options = menu.length > 0 ? menu.length : fileMenu.length;
+  useEffect(() => setMenuIndex(0), [query, at?.query]);
+
+  const pickFile = (path: string) => {
+    if (!at) return;
+    const next = applyMention(c.draft, at, Math.min(caret, c.draft.length), path);
+    store.setDraft(tabId, next.text);
+    setCaret(next.caret);
+    requestAnimationFrame(() => {
+      ref.current?.focus();
+      ref.current?.setSelectionRange(next.caret, next.caret);
+    });
+  };
 
   const runBuiltin = (name: BuiltinCommand, args: string) => {
     if (name === "btw" && !args) {
@@ -186,19 +218,52 @@ export function Composer({ tab, isActive }: { tab: Tab; isActive: boolean }) {
 
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.nativeEvent.isComposing) return;
-    if (menu.length > 0) {
-      if (e.key === "ArrowDown") { e.preventDefault(); setMenuIndex((i) => (i + 1) % menu.length); return; }
-      if (e.key === "ArrowUp") { e.preventDefault(); setMenuIndex((i) => (i - 1 + menu.length) % menu.length); return; }
+    if (options > 0) {
+      if (e.key === "ArrowDown") { e.preventDefault(); setMenuIndex((i) => (i + 1) % options); return; }
+      if (e.key === "ArrowUp") { e.preventDefault(); setMenuIndex((i) => (i - 1 + options) % options); return; }
       if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey)) {
         e.preventDefault();
-        const entry = menu[menuIndex]!;
-        pick(entry);
+        if (menu.length > 0) pick(menu[Math.min(menuIndex, menu.length - 1)]!);
+        else pickFile(fileMenu[Math.min(menuIndex, fileMenu.length - 1)]!);
         return;
       }
-      if (e.key === "Escape") { e.preventDefault(); store.setDraft(tabId, ""); return; }
+      if (e.key === "Escape") {
+        e.preventDefault();
+        if (menu.length > 0) store.setDraft(tabId, "");
+        else if (at) setMentionClosed(at.start);
+        return;
+      }
+    }
+    // Shift+Tab: el modo de permisos, como en Claude Code.
+    if (e.key === "Tab" && e.shiftKey) {
+      e.preventDefault();
+      store.setMode(tabId, nextMode(c.mode));
+      return;
+    }
+    // ↑ en la primera línea y ↓ en la última recorren lo ya mandado, como en la TUI; en
+    // el medio de un texto de varias líneas mueven el cursor como siempre.
+    if ((e.key === "ArrowUp" || e.key === "ArrowDown") && !e.altKey && !e.ctrlKey && !e.metaKey) {
+      const el = e.currentTarget;
+      const up = e.key === "ArrowUp";
+      const edge = up ? !el.value.slice(0, el.selectionStart).includes("\n") : !el.value.slice(el.selectionEnd).includes("\n");
+      const history = promptHistory(useChatStore.getState().get(tabId).chat.items);
+      if (edge && history.length > 0 && (up || histPos !== null)) {
+        e.preventDefault();
+        if (histPos === null) beforeHistory.current = c.draft;
+        const pos = up ? Math.max(0, (histPos ?? history.length) - 1) : histPos! + 1;
+        if (pos >= history.length) {
+          setHistPos(null);
+          store.setDraft(tabId, beforeHistory.current);
+        } else {
+          setHistPos(pos);
+          store.setDraft(tabId, history[pos]!);
+        }
+        return;
+      }
     }
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
+      setHistPos(null);
       submit();
     }
     if (e.key === "Escape" && busy) {
@@ -335,6 +400,32 @@ export function Composer({ tab, isActive }: { tab: Tab; isActive: boolean }) {
           </div>
         )}
 
+        {menu.length === 0 && fileMenu.length > 0 && (
+          <div role="listbox" className="absolute left-5 lg:left-8 right-5 lg:right-8 max-w-2xl bottom-full mb-1 z-20 max-h-80 overflow-y-auto
+            rounded-lg border border-gray-200 dark:border-white/10 bg-white dark:bg-surface-raised shadow-xl py-1">
+            {fileMenu.map((path, i) => {
+              const dir = path.endsWith("/");
+              const trimmed = dir ? path.slice(0, -1) : path;
+              const cut = trimmed.lastIndexOf("/");
+              return (
+                <Button key={path} variant="custom" role="option" aria-selected={i === menuIndex}
+                  ref={i === menuIndex ? (el: HTMLElement | null) => el?.scrollIntoView({ block: "nearest" }) : undefined}
+                  onMouseEnter={() => setMenuIndex(i)}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => pickFile(path)}
+                  className={`w-full flex items-center gap-2 px-3 h-7 text-left text-[12px]
+                    ${i === menuIndex ? "bg-accent-50 dark:bg-accent-500/15" : ""}`}>
+                  <span className="shrink-0 w-3 text-center text-gray-400 dark:text-white/35">{dir ? "▸" : "·"}</span>
+                  <span className="shrink-0 font-mono text-gray-800 dark:text-gray-100">{trimmed.slice(cut + 1)}{dir ? "/" : ""}</span>
+                  <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-gray-400 dark:text-white/35">
+                    {cut >= 0 ? trimmed.slice(0, cut + 1) : ""}
+                  </span>
+                </Button>
+              );
+            })}
+          </div>
+        )}
+
         {c.queue.length > 0 && (
           <div className="flex flex-wrap gap-1">
             {c.queue.map((q, i) => (
@@ -383,7 +474,13 @@ export function Composer({ tab, isActive }: { tab: Tab; isActive: boolean }) {
           <textarea
             ref={ref}
             value={c.draft}
-            onChange={(e) => store.setDraft(tabId, e.target.value)}
+            onChange={(e) => {
+              store.setDraft(tabId, e.target.value);
+              setCaret(e.target.selectionStart);
+              setHistPos(null);
+              if (mentionClosed !== null && !e.target.value.startsWith("@", mentionClosed)) setMentionClosed(null);
+            }}
+            onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
             onKeyDown={onKeyDown}
             onPaste={onPaste}
             placeholder={busy ? t("chat.placeholderBusy") : t("chat.placeholder")}

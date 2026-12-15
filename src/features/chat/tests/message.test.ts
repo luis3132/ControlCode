@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  buildContent, mention, mergeCommands, modelChoices, modelLabel, modelShownAs, parseSlash, slashAction, slashMenu, slashQuery,
+  buildContent, mention, mergeCommands, nextMode, promptHistory, modelChoices, modelLabel, modelShownAs, parseSlash, slashAction, slashMenu, slashQuery,
   type CommandSet, type SlashCommand,
 } from "../message";
+import type { ChatItem } from "../types";
 
 describe("buildContent", () => {
   it("las imágenes van primero y el texto vacío no se manda", () => {
@@ -141,5 +142,26 @@ describe("menciones y modelos", () => {
     expect(modelLabel("claude-opus-4-20250514")).toBe("Opus 4");
     expect(modelLabel("otro")).toBe("otro");
     expect(modelLabel(null)).toBeNull();
+  });
+});
+
+describe("teclas como en Claude Code", () => {
+  it("Shift+Tab da la vuelta normal → aceptar ediciones → plan, sin saltarse permisos", () => {
+    expect(nextMode("default")).toBe("acceptEdits");
+    expect(nextMode("acceptEdits")).toBe("plan");
+    expect(nextMode("plan")).toBe("default");
+    expect(nextMode("bypassPermissions")).toBe("default");
+  });
+
+  it("↑ recorre lo que se mandó, comandos incluidos, sin repetidos seguidos", () => {
+    const items: ChatItem[] = [
+      { kind: "user", id: 1, text: "arreglá el login", images: 0 },
+      { kind: "text", id: 2, text: "listo", streaming: false },
+      { kind: "command", id: 3, name: "compact", args: "", output: null },
+      { kind: "user", id: 4, text: "otra vez", images: 0 },
+      { kind: "user", id: 5, text: "otra vez", images: 0 },
+      { kind: "user", id: 6, text: "", images: 1 },
+    ];
+    expect(promptHistory(items)).toEqual(["arreglá el login", "/compact", "otra vez"]);
   });
 });
