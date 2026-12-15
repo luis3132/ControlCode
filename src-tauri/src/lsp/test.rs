@@ -260,7 +260,7 @@ fn si_el_servidor_se_cae_se_relanza_con_sus_documentos_hasta_tres_veces() {
     super::open(&conn, &cwd, &bad, Some("CRASH".into()), Owner::Editor).unwrap();
     drop(conn);
     wait_until("la caída", Duration::from_secs(10), || super::servers_under(&cwd)[0]["state"] == "failed");
-    assert!(messages(&good).is_empty());
+    wait_until("que se borren sus errores", Duration::from_secs(10), || messages(&good).is_empty());
     super::close(&bad);
 
     // El próximo cambio lo relanza y le vuelve a abrir lo que tenía abierto.
@@ -356,18 +356,17 @@ fn lo_que_cambia_en_disco_le_llega_al_servidor_que_lo_pidio() {
     let conn = db.lock().unwrap();
     super::open(&conn, &cwd, &ws.join("a.fk"), Some("x".into()), Owner::Editor).unwrap();
     drop(conn);
-    wait_until("listo", Duration::from_secs(10), || super::servers_under(&cwd)[0]["state"] == "ready");
-    // Lo que registra llega después de `initialized`: un momento para que empiece a vigilar.
-    std::thread::sleep(Duration::from_millis(500));
+    let logs = || super::logs_of("acme.fake-watch").first().map(|(_, l)| l.clone()).unwrap_or_default();
+    // Lo que registra llega después de `initialized`: se escribe recién cuando ya vigila.
+    wait_until("que empiece a vigilar", Duration::from_secs(30), || logs().iter().any(|l| l.contains("vigilando")));
     std::fs::write(ws.join("node_modules/dep.fk"), "no se cuenta").unwrap();
     std::fs::write(ws.join("notas.txt"), "no lo pidió").unwrap();
     std::fs::write(ws.join("b.fk"), "lo escribió un agente").unwrap();
-    let logs = || super::logs_of("acme.fake-watch").first().map(|(_, l)| l.clone()).unwrap_or_default();
-    wait_until("el aviso del archivo nuevo", Duration::from_secs(10), || logs().iter().any(|l| l == "vigilado 1 b.fk"));
+    wait_until("el aviso del archivo nuevo", Duration::from_secs(30), || logs().iter().any(|l| l == "vigilado 1 b.fk"));
     std::thread::sleep(Duration::from_millis(600));
     assert!(!logs().iter().any(|l| l.contains("dep.fk") || l.contains("notas.txt")), "{:?}", logs());
     std::fs::remove_file(ws.join("b.fk")).unwrap();
-    wait_until("el aviso del borrado", Duration::from_secs(10), || logs().iter().any(|l| l == "vigilado 3 b.fk"));
+    wait_until("el aviso del borrado", Duration::from_secs(30), || logs().iter().any(|l| l == "vigilado 3 b.fk"));
     super::forget_extension("acme.fake-watch");
 }
 

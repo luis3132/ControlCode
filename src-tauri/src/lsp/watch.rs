@@ -154,30 +154,20 @@ pub fn start(
     watcher.watch(&root, RecursiveMode::Recursive)?;
     std::thread::spawn(move || {
         while let Ok(first) = rx.recv() {
-            // Por archivo, el último cambio de la tanda (crear y después escribir es "creado").
-            let mut changes: BTreeMap<PathBuf, u8> = BTreeMap::new();
+            // Por archivo, si en la tanda apareció alguna vez como creado. Qué le pasó se
+            // decide al final mirando el disco: macOS junta en un solo aviso todo lo que le
+            // pasó a un archivo (creado, modificado, borrado), así que el orden de los
+            // eventos no dice cómo quedó.
+            let mut touched: BTreeMap<PathBuf, bool> = BTreeMap::new();
             let mut take = |event: notify::Event| {
+                let created = matches!(event.kind, EventKind::Create(_) | EventKind::Modify(notify::event::ModifyKind::Name(_)));
+                if !matches!(event.kind, EventKind::Create(_) | EventKind::Remove(_) | EventKind::Modify(_)) {
+                    return;
+                }
                 for path in event.paths {
-                    if ignored(&path, &root) {
-                        continue;
+                    if !ignored(&path, &root) {
+                        *touched.entry(path).or_default() |= created;
                     }
-                    let change = match event.kind {
-                        EventKind::Create(_) => CREATED,
-                        EventKind::Remove(_) => DELETED,
-                        // Un renombre llega como dos rutas: la que ya no está y la nueva.
-                        EventKind::Modify(notify::event::ModifyKind::Name(_)) => if path.exists() { CREATED } else { DELETED },
-                        EventKind::Modify(_) => CHANGED,
-                        _ => continue,
-                    };
-                    let merged = match (changes.get(&path).copied(), change) {
-                        (Some(CREATED), CHANGED) => CREATED,
-                        (Some(CREATED), DELETED) => {
-                            changes.remove(&path);
-                            continue;
-                        }
-                        (_, c) => c,
-                    };
-                    changes.insert(path, merged);
                 }
             };
             take(first);
@@ -188,8 +178,18 @@ pub fn start(
                     Err(RecvTimeoutError::Disconnected) => return,
                 }
             }
-            let list: Vec<Value> = changes
+            // Uno creado y borrado en la misma tanda se avisa como borrado: al servidor no le
+            // cuesta nada, y así no hace falta adivinar si existía antes.
+            let list: Vec<Value> = touched
                 .into_iter()
+                .map(|(path, created)| {
+                    let change = match (path.exists(), created) {
+                        (false, _) => DELETED,
+                        (true, true) => CREATED,
+                        (true, false) => CHANGED,
+                    };
+                    (path, change)
+                })
                 .filter(|(path, change)| wanted(path, *change))
                 .map(|(path, change)| json!({ "uri": path_to_uri(&path), "type": change }))
                 .collect();

@@ -79,6 +79,8 @@ pub struct Server {
     child: Mutex<(Child, ProcessGroup)>,
     closed: AtomicBool,
     stopping: AtomicBool,
+    /// Su caída ya se contó: la cuenta quien se entere primero (ver [`Server::take_crash`]).
+    crash_counted: AtomicBool,
     capabilities: Mutex<Value>,
     status: Mutex<(State, Option<String>)>,
     /// Lo que está haciendo (`$/progress`), por token.
@@ -136,6 +138,7 @@ impl Server {
             child: Mutex::new((child, group)),
             closed: AtomicBool::new(false),
             stopping: AtomicBool::new(false),
+            crash_counted: AtomicBool::new(false),
             capabilities: Mutex::new(Value::Null),
             status: Mutex::new((State::Starting, None)),
             progress: Mutex::new(BTreeMap::new()),
@@ -244,6 +247,13 @@ impl Server {
 
     pub fn is_alive(&self) -> bool {
         !self.closed.load(Ordering::SeqCst)
+    }
+
+    /// `true` una sola vez, si se cerró sin que la app se lo pidiera. Se entera primero el
+    /// aviso de su hilo o quien lo encuentra muerto al ir a usarlo, según cuál llegue antes:
+    /// así la caída cuenta enseguida, y una sola vez.
+    pub fn take_crash(&self) -> bool {
+        self.closed.load(Ordering::SeqCst) && !self.stopping.load(Ordering::SeqCst) && !self.crash_counted.swap(true, Ordering::SeqCst)
     }
 
     pub fn is_ready(&self) -> bool {
@@ -489,7 +499,10 @@ impl Server {
             }
         };
         match watch::start(self.root.clone(), wanted, send) {
-            Ok(watcher) => *slot = Some(watcher),
+            Ok(watcher) => {
+                *slot = Some(watcher);
+                self.log_line(&format!("[controlcode] vigilando los cambios en disco de {}", self.root.display()));
+            }
             Err(e) => self.log_line(&format!("[controlcode] no se puede vigilar {}: {e}", self.root.display())),
         }
     }

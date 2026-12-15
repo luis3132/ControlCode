@@ -193,10 +193,15 @@ fn entry_for(target: &Target) -> Arc<Entry> {
 fn ensure(entry: &Arc<Entry>) -> Result<(Arc<Server>, bool), String> {
     *lock(&entry.last_used) = Instant::now();
     let mut slot = lock(&entry.server);
-    if let Some(server) = slot.as_ref()
-        && server.is_alive()
-    {
-        return Ok((server.clone(), false));
+    if let Some(server) = slot.as_ref() {
+        if server.is_alive() {
+            return Ok((server.clone(), false));
+        }
+        // Recién caído: su aviso puede no haber llegado todavía, y la caída tiene que contar
+        // antes de decidir si se lo relanza.
+        if server.take_crash() {
+            lock(&entry.crashes).push_back(Instant::now());
+        }
     }
     {
         let mut crashes = lock(&entry.crashes);
@@ -279,9 +284,13 @@ fn on_event(key: &Key, event: Event) {
                 set_diagnostics(&path, key, Vec::new());
             }
             if let Some(entry) = lock(&SERVERS).get(key).cloned() {
-                if !asked {
-                    lock(&entry.crashes).push_back(Instant::now());
-                    if let Some(server) = lock(&entry.server).as_ref() {
+                let current = lock(&entry.server).clone();
+                if !asked && let Some(server) = current {
+                    // Si ya se relanzó, el de ahora está vivo y no hay nada que contar.
+                    if server.take_crash() {
+                        lock(&entry.crashes).push_back(Instant::now());
+                    }
+                    if !server.is_alive() {
                         *lock(&entry.failure) = server.status().1;
                     }
                 }
