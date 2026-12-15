@@ -80,6 +80,8 @@ impl McpContext {
 const INSTRUCTIONS: &str = "Control Code tools for this project.\n\
 Browser: a real page the user can see, loaded through a local proxy. The user can point at elements in it and \
 annotate screenshots: browser_marked reads what they marked, browser_pick asks them to point at something. \
+You can have several browser tabs of your own: browser_tabs lists them by number, browser_navigate with new_tab opens \
+another, and every browser_* tool takes `tab` to act on that one (without it, the tab you used last). \
 Typical loop: browser_navigate to the dev \
 server URL, browser_snapshot to read the page and get element refs, act with browser_click/browser_type/\
 browser_press using those refs, then check browser_console and browser_network for errors. Use browser_resize \
@@ -196,10 +198,23 @@ const BROWSER_TOOLS: &[BrowserTool] = &[
     BrowserTool {
         name: "browser_navigate",
         op: "navigate",
-        description: "Open a URL in the project's browser tab (opens one if there is none) and wait for it to load. \
-Returns the final URL plus console errors and failed requests during the load.",
-        properties: || json!({ "url": { "type": "string", "description": "e.g. http://localhost:5173/login" } }),
+        description: "Open a URL in your browser tab of the project (opens one if there is none) and wait for it to load. \
+With new_tab it opens in a new tab of yours instead, which becomes the current one. Returns which tab, the final URL, \
+plus console errors and failed requests during the load.",
+        properties: || json!({
+            "url": { "type": "string", "description": "e.g. http://localhost:5173/login" },
+            "new_tab": { "type": "boolean", "description": "Open it in a new tab of yours, keeping the others as they are." },
+        }),
         required: &["url"],
+    },
+    BrowserTool {
+        name: "browser_tabs",
+        op: "tabs",
+        description: "List your browser tabs in this project, numbered 1, 2…: the page each one shows, its emulated \
+size, and which is current (the one every browser_* tool acts on when you do not pass `tab`). Pass a tab to make it \
+the current one.",
+        properties: || json!({}),
+        required: &[],
     },
     BrowserTool {
         name: "browser_pick",
@@ -483,6 +498,18 @@ function body with `return`; `await` works. Use it for what the other tools can'
         required: &["code"],
     },
 ];
+
+const TAB: &str = "Which of your browser tabs to use: its number from browser_tabs (1, 2…). Default: the current \
+one, the tab you used last. Passing it makes that tab the current one.";
+
+/// Todas las del navegador aceptan `tab`: un agente puede tener varias pestañas suyas, y
+/// sin decir cuál cualquier tool caía en la última que usó.
+fn with_tab(mut properties: Value) -> Value {
+    if let Some(map) = properties.as_object_mut() {
+        map.insert("tab".into(), json!({ "type": "integer", "minimum": 1, "description": TAB }));
+    }
+    properties
+}
 
 /// Los nombres completos de las tools del navegador, como los ve el agente
 /// (`mcp__controlcode__browser_click`). Es lo que va en `--allowedTools`.
@@ -923,6 +950,7 @@ returns the Markdown image, with the right relative path, ready for doc_write.",
             "format": { "type": "string", "enum": ["svg", "png"], "description": "source=diagram. Default: svg." },
             "name": { "type": "string", "description": "File name for the image, without extension." },
             "for_doc": { "type": "string", "description": "The .md that will show it." },
+            "tab": { "type": "integer", "minimum": 1, "description": "source=browser: which of your browser tabs, its number from browser_tabs. Default: the current one." },
         }),
         required: &["source"],
     },
@@ -1737,7 +1765,7 @@ pub(super) fn tools_for(context: &McpContext, prefix: &str) -> Vec<Value> {
             "inputSchema": { "type": "object", "properties": properties, "required": required },
         })
     };
-    tools.extend(BROWSER_TOOLS.iter().map(|t| schema(t.name, t.description, (t.properties)(), t.required)));
+    tools.extend(BROWSER_TOOLS.iter().map(|t| schema(t.name, t.description, with_tab((t.properties)()), t.required)));
     tools.extend(ORCHESTRATION_TOOLS.iter().map(|t| schema(t.name, t.description, (t.properties)(), t.required)));
     tools.extend(GIT_TOOLS.iter().map(|t| schema(t.name, t.description, (t.properties)(), t.required)));
     tools.extend(PROCESS_TOOLS.iter().map(|t| schema(t.name, t.description, (t.properties)(), t.required)));
@@ -1769,7 +1797,7 @@ pub(super) fn tools_for(context: &McpContext, prefix: &str) -> Vec<Value> {
 
 /// Las del navegador que solo miran: no cambian la página, ni lo que guarda, ni la sesión.
 const BROWSER_READ_ONLY: &[&str] = &[
-    "browser_snapshot", "browser_describe", "browser_marked", "browser_pick", "browser_screenshot",
+    "browser_tabs", "browser_snapshot", "browser_describe", "browser_marked", "browser_pick", "browser_screenshot",
     "browser_wait", "browser_layout", "browser_console", "browser_network", "browser_performance",
 ];
 
