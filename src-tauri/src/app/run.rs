@@ -103,6 +103,7 @@ pub fn run() {
             crate::explorer::commands::explorer_read_dir,
             crate::explorer::commands::explorer_repo_info,
             crate::explorer::explorer_search,
+            crate::explorer::explorer_list_files,
             crate::explorer::watch::explorer_watch,
             crate::explorer::commands::explorer_create_file,
             crate::explorer::commands::explorer_create_dir,
