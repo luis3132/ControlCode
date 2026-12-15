@@ -60,7 +60,10 @@ fn un_turno_real_trae_init_herramienta_resultado_texto_y_cierre() {
     });
     assert_eq!(Some(deltas), full);
 
-    match events.last() {
+    // El último después del medidor de contexto, que el cierre trae detrás (con la ventana
+    // del modelo: así se sabe que la CLI de verdad la manda).
+    assert!(events.contains(&ChatEvent::Context { used: None, window: Some(1_000_000) }));
+    match events.iter().rev().find(|e| !matches!(e, ChatEvent::Context { .. })) {
         Some(ChatEvent::Result { ok, cost_usd, tokens_in, tokens_out, .. }) => {
             assert!(ok);
             assert!(cost_usd.unwrap() > 0.0);
@@ -86,7 +89,10 @@ fn compactar_con_p_avisa_y_trae_el_resumen() {
 
 #[test]
 fn el_historial_trae_la_conversacion_entera_sin_lo_que_inyecta_la_cli() {
-    let events = transcript(SESSION);
+    // El medidor de contexto va aparte (tiene su test): acá se mira la conversación.
+    let events: Vec<ChatEvent> =
+        transcript(SESSION).into_iter().filter(|e| !matches!(e, ChatEvent::Context { .. })).collect();
+    assert!(transcript(SESSION).iter().any(|e| matches!(e, ChatEvent::Context { used: Some(_), .. })));
     let kinds: Vec<&str> = events
         .iter()
         .map(|e| match e {
@@ -600,4 +606,28 @@ fn otra_linea_no_es_la_lista_de_comandos() {
     assert!(initialize_commands("no es json").is_none());
     let line = super::parse::initialize_line();
     assert!(line.contains(r#""subtype":"initialize""#) && line.contains(super::parse::INITIALIZE_ID));
+}
+
+/// El medidor de contexto: lo usado sale de cada mensaje del hilo principal (caché
+/// incluida), la ventana del cierre del turno.
+#[test]
+fn el_contexto_sale_del_uso_del_mensaje_y_la_ventana_del_cierre() {
+    use super::parse::{parse_line, ChatEvent};
+    let msg = r#"{"type":"assistant","message":{"content":[{"type":"text","text":"hola"}],
+        "usage":{"input_tokens":10,"cache_creation_input_tokens":200,"cache_read_input_tokens":20000,"output_tokens":5}}}"#;
+    let events = parse_line(&msg.replace('\n', ""));
+    assert!(events.contains(&ChatEvent::Context { used: Some(20_215), window: None }), "{events:?}");
+
+    // Un subagente tiene su propio contexto: no mueve el medidor.
+    let sub = r#"{"type":"assistant","parent_tool_use_id":"t1","message":{"content":[{"type":"text","text":"x"}],"usage":{"input_tokens":99}}}"#;
+    assert!(!parse_line(sub).iter().any(|e| matches!(e, ChatEvent::Context { .. })));
+
+    // La salida de un comando local viene en cero: no es contexto.
+    let synthetic = r#"{"type":"assistant","message":{"content":[{"type":"text","text":"x"}],"usage":{"input_tokens":0,"output_tokens":0}}}"#;
+    assert!(!parse_line(synthetic).iter().any(|e| matches!(e, ChatEvent::Context { .. })));
+
+    let result = r#"{"type":"result","subtype":"success","is_error":false,"modelUsage":{
+        "claude-haiku-5-5":{"contextWindow":200000},"claude-opus-5-5":{"contextWindow":1000000}}}"#;
+    let events = parse_line(&result.replace('\n', ""));
+    assert!(events.contains(&ChatEvent::Context { used: None, window: Some(1_000_000) }), "{events:?}");
 }

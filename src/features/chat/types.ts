@@ -21,7 +21,9 @@ export type ChatEvent =
   | { kind: "summary"; text: string }
   | { kind: "result"; ok: boolean; error: string | null; costUsd: number | null; tokensIn: number | null;
       tokensOut: number | null; durationMs: number | null }
-  | { kind: "retry"; attempt: number | null; maxRetries: number | null; error: string | null };
+  | { kind: "retry"; attempt: number | null; maxRetries: number | null; error: string | null }
+  /** Cuánto ocupa la conversación y la ventana del modelo, cuando se saben. */
+  | { kind: "context"; used: number | null; window: number | null };
 
 /** Lo que llega por `chat-event-<tabId>`. `side` = es de una pregunta al margen (`/btw`),
  *  que corre aparte y no entra en la conversación. */
@@ -79,9 +81,18 @@ export interface ChatState {
   /** Lo que va gastando el turno en curso. `null` = todavía no dijo nada. */
   usage: LiveUsage | null;
   info: ChatInfo | null;
+  /** El medidor de contexto: lo que ocupa la conversación y el tamaño de la ventana. */
+  context: ContextUse;
 }
 
-export const emptyChat = (): ChatState => ({ items: [], nextId: 1, status: null, usage: null, info: null });
+export interface ContextUse {
+  used: number | null;
+  window: number | null;
+}
+
+export const emptyChat = (): ChatState => ({
+  items: [], nextId: 1, status: null, usage: null, info: null, context: { used: null, window: null },
+});
 
 /** Una imagen adjunta, lista para la API. */
 export interface ImageAttachment {

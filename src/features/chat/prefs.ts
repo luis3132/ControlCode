@@ -98,3 +98,12 @@ export function loadCommandList(key: string): SlashCommand[] {
 }
 export const saveCommandList = (key: string, list: SlashCommand[]) =>
   write(`cc-chat-command-list:${key}`, JSON.stringify(list));
+
+/** La ventana de contexto que dijo la CLI para un modelo: una conversación recién cargada
+ *  todavía no terminó ningún turno, y sin esto el medidor no tendría contra qué medir. */
+export function loadContextWindow(model: string | null): number | null {
+  if (!model) return null;
+  const n = Number(read(`cc-chat-window:${model}`));
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+export const saveContextWindow = (model: string, window: number) => write(`cc-chat-window:${model}`, String(window));

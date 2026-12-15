@@ -19,7 +19,7 @@ import type { Tab } from "@/features/tabs/types";
 
 import { chatDefaults, chatRunning, chatSend, chatSessionSettings, chatStop, chatTranscript } from "./ipc";
 import { buildContent, parseSlash } from "./message";
-import { loadEffort, loadMode, loadModel, rememberModel, saveCommands, saveEffort, saveMode, saveModel } from "./prefs";
+import { loadEffort, loadMode, loadModel, rememberModel, saveCommands, saveContextWindow, saveEffort, saveMode, saveModel } from "./prefs";
 import { addNotice, addUser, reduceAll, reduceChat, settleStreaming } from "./reduce";
 import {
   EFFORTS, emptyChat, type ChatEnvelope, type ChatItem, type ChatState, type Effort, type ImageAttachment,
@@ -287,6 +287,10 @@ export const useChatStore = create<ChatStore>((set, get) => {
       }
       if (env.type === "events") {
         for (const e of env.events) {
+          if (e.kind === "context" && e.window) {
+            const model = get().get(tabId).chat.info?.model;
+            if (model) saveContextWindow(model, e.window);
+          }
           if (e.kind !== "init") continue;
           // El modelo con el que corrió de verdad: de acá sale la lista del selector, para
           // no tener que tocar código cuando sale uno nuevo.
