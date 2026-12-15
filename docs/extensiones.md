@@ -16,6 +16,7 @@
 | Confirmar permisos al instalar, extensiones de workspace, `activation`, `settings`, `${setting:…}`/`${secret:…}`, `dynamicTools`, `uiConnect`, aprobación propia de `destructive` | Pendiente |
 | Botones de las vistas en las barras (`icon`, `zone`, `tint`), globos (`ui.badge`) y `ui.openView` | Hecho |
 | `languages` (fase de lenguajes): cliente LSP (`src-tauri/src/lsp/`), subrayados, autocompletado, hover, definición y formato en el editor, panel Problemas, tools `lsp_*` y `ccode lsp` | Hecho, con extensiones de ejemplo para TS/JS, Rust y Java. Falta renombrar, code actions, `didChangeWatchedFiles` y `workspace/applyEdit`. |
+| Repositorios de extensiones (`registry.json`): catálogo, instalar, actualizar y sacar desde la app y `ccode ext search/install/update/registries`. Las oficiales viven en `luis3132/controlcode-extensions` | Hecho. Sin paquetes `.ccext` ni binarios por plataforma: se copian los archivos. |
 | Resto de fases | Pendiente |
 
 Diferencias con el diseño de abajo, decididas al implementar:

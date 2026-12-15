@@ -388,13 +388,18 @@ fn un_manifest_con_lenguajes_se_valida() {
 
 /// Las tres extensiones de ejemplo contra sus servidores de verdad: TypeScript, rust-analyzer
 /// y jdtls. Bajan lo que les falte (cientos de MB, minutos), así que no corre sola:
-/// `CC_TEST_EXT_DATA=<carpeta> cargo test --lib real -- --ignored --nocapture`.
+/// `CC_TEST_EXTENSIONS_REPO=<clon de controlcode-extensions> CC_TEST_EXT_DATA=<carpeta>
+/// cargo test --lib real -- --ignored --nocapture`.
 #[test]
 #[ignore]
 fn con_los_servidores_de_verdad() {
     let only = std::env::var("CC_TEST_LANGS").unwrap_or_else(|_| "typescript,rust,java".into());
     let db = db();
-    let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/extensions");
+    // Las extensiones están en su propio repositorio (luis3132/controlcode-extensions).
+    let Some(examples) = std::env::var_os("CC_TEST_EXTENSIONS_REPO").map(PathBuf::from) else {
+        eprintln!("falta CC_TEST_EXTENSIONS_REPO: la carpeta de controlcode-extensions");
+        return;
+    };
     let ask = |file: &Path, method: &str, line: u32, character: u32| {
         super::ask(file, method, json!({ "position": { "line": line, "character": character }, "context": { "includeDeclaration": true } }), Duration::from_secs(120), Duration::from_secs(60))
     };

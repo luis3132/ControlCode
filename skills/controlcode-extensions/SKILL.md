@@ -87,6 +87,7 @@ Plain JSON, no comments. Unknown fields are ignored.
 |---|---|
 | `id` | `publisher.name`: lowercase letters, digits, hyphens. Unique. |
 | `engine` | API version needed. Today the app provides `1.0`: use `^1.0`. |
+| `icon` | Optional logo for the catalog: an SVG inside the extension, shown with its own colors. Without it, the first view's icon. |
 | `backend.command` | A file inside the extension (relative path) or a program on `PATH` (`node`, `python3`). Or one per platform: `{ "linux-x64": "bin/linux/x", "darwin-arm64": "…", "windows-x64": "bin/win/x.exe" }` (also `linux-arm64`, `darwin-x64`, `windows-arm64`). |
 | `backend.args` | `${extensionDir}` becomes the extension's folder. The process runs with that folder as cwd. |
 | `backend.scope` | `workspace` (default): one process per project. `global`: one for all (e.g. Docker). |
@@ -308,6 +309,25 @@ The practical `server` is a **small launcher** (Node, no deps): find the real se
 then `spawn(cmd, args, { stdio: "inherit" })` and forward `SIGTERM`/`SIGINT`. Everything the
 launcher prints goes to **stderr** — the user sees it in the Problems panel while it starts
 ("downloading rust-analyzer…"); stdout is the LSP channel.
+
+## Publishing
+
+Users install from **repositories**: a public GitHub repo (or a folder) with a
+`registry.json` at its root listing which folders are extensions; everything else comes
+from each `extension.json`.
+
+```json
+{ "name": "Acme", "extensions": [{ "path": "tasks" }, { "path": "db" }] }
+```
+
+- Users add it in **Extensions → Explore → Repositories**, or `ccode ext registries --add owner/repo`;
+  then `ccode ext search`, `ccode ext install <id>`, `ccode ext update`.
+- To ship a new version, bump `version` in `extension.json`: the app offers the update when
+  the repo's version is higher than the installed one.
+- Installs are copied file by file (no build step), so commit the built UI and keep the
+  backend dependency-free or download its dependencies at runtime into `CONTROLCODE_EXT_DATA`.
+- The official ones live in `luis3132/controlcode-extensions`; that repo's
+  `scripts/validate.mjs` is a good pre-publish check to copy.
 
 ## Checklist before handing it over
 

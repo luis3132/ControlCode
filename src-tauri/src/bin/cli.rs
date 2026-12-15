@@ -74,7 +74,15 @@ EXTENSIONES (las que suman tools a los agentes de un proyecto)
                                               proyecto; --all: en todos
   ext enable <id> [--all]                     La activa en este proyecto (o en todos)
   ext disable <id> [--all]                    La desactiva en este proyecto (o en todos)
-  ext remove <id>                             La saca (su carpeta no se toca)
+  ext search [<texto>]                        Las que ofrecen los repositorios (el oficial
+                                              y los que sumes)
+  ext install <id> [--registry <repo>]        La instala y la activa en todos los proyectos
+  ext update [<id>]                           A la última versión (sin id: todas)
+  ext registries [--add <repo>] [--remove <repo>]
+                                              De dónde se instalan: owner/repo, su URL
+                                              de GitHub o una carpeta con registry.json
+  ext remove <id>                             La saca (si vino de un repositorio, la
+                                              borra; una carpeta propia no se toca)
   ext logs <id> [--lines 100]                 Lo que escribió su proceso
   ext restart <id>                            Lo para; la próxima llamada lo relanza
   ext run <id>.<comando> [--json-args '{}']   Corre uno de sus comandos
@@ -339,7 +347,8 @@ fn positionals(command: &str) -> &'static [&'static str] {
         "proc.output" | "proc.wait" | "proc.stop" | "proc.restart" => &["id"],
         // `ccode ext dev ./mi-extension`, `ccode ext logs acme.db`, `ccode ext run acme.db.connect`.
         "ext.dev" => &["path"],
-        "ext.enable" | "ext.disable" | "ext.remove" | "ext.restart" | "ext.logs" | "ext.run" => &["id"],
+        "ext.enable" | "ext.disable" | "ext.remove" | "ext.restart" | "ext.logs" | "ext.run" | "ext.install" | "ext.update" => &["id"],
+        "ext.search" => &["query"],
         // `ccode lsp diagnostics src/main.rs`, `ccode lsp definition src/main.rs 12 5`.
         "lsp.diagnostics" => &["path"],
         "lsp.hover" | "lsp.definition" | "lsp.references" => &["path", "line", "column"],
@@ -531,6 +540,9 @@ fn read_timeout_for(command: &str, args: &Value) -> Duration {
         // Una tool de una extensión puede pedir hasta media hora; un comando, uno.
         "ext.call" => Duration::from_secs(controlcode_lib::extensions::manifest::MAX_TOOL_SECS + 30),
         "ext.run" => Duration::from_secs(90),
+        // Bajan archivos de GitHub, uno por uno.
+        "ext.install" | "ext.update" => Duration::from_secs(600),
+        "ext.search" | "ext.catalog" | "ext.registries" => Duration::from_secs(120),
         // Esperan a que el servidor termine de analizar (la primera vez, minutos).
         "lsp.diagnostics" => {
             let p = args.get("args").filter(|a| a.is_object()).unwrap_or(args);

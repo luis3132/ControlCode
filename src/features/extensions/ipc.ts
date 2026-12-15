@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 
-import type { ExtList, ExtLogs, ExtViews } from "./types";
+import type { Catalog, ExtList, ExtLogs, ExtViews, InstallResult } from "./types";
 
 /** Lo mismo que `ccode ext …`, desde la interfaz. */
 function command<T>(command: string, args: Record<string, unknown>): Promise<T> {
@@ -18,6 +18,14 @@ export const extLogs = (id: string, lines = 300) => command<ExtLogs>("ext.logs",
 /** `<extensión>.<comando>`. */
 export const extRun = (id: string, cwd: string, args: Record<string, unknown> = {}) =>
   command<{ result: unknown }>("ext.run", { id, cwd, args });
+
+/** Lo que ofrecen los repositorios. El backend lo guarda unos minutos; `refresh` lo vuelve a pedir. */
+export const extCatalog = (cwd: string, refresh = false) => command<Catalog>("ext.catalog", { cwd, refresh });
+/** La baja de su repositorio y, si es nueva, la activa en todos los proyectos. */
+export const extInstall = (id: string, registry?: string) => command<InstallResult>("ext.install", { id, registry });
+export const extUpdate = (id: string) => command<{ updated: { id: string; from: string; to: string }[] }>("ext.update", { id });
+export const extRegistries = (change: { add?: string; remove?: string } = {}) =>
+  command<{ registries: { location: string; builtin: boolean }[] }>("ext.registries", change);
 
 export const extViews = (cwd: string) => invoke<ExtViews>("ext_views", { cwd });
 export const extUiCall = (id: string, cwd: string, view: string, method: string, params: unknown) =>

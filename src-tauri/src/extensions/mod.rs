@@ -13,6 +13,7 @@
 //! - [`storage`] — `host/storage.*`.
 //! - [`agents`] — sus servidores en la config de cada agente.
 //! - [`commands`] — `ext.*`: la CLI y el puente MCP (`ccode mcp --ext <id>`).
+//! - [`market`] — instalar y actualizar desde un repositorio con `registry.json`.
 //! - [`protocol`] — `ccext://`, los archivos de la interfaz de cada una.
 //! - [`ui`] — lo que pide la interfaz de la app.
 
@@ -22,6 +23,7 @@ mod backend;
 mod commands;
 mod host;
 pub mod manifest;
+pub mod market;
 pub mod protocol;
 pub(crate) mod registry;
 mod storage;

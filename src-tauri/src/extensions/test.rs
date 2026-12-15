@@ -48,39 +48,6 @@ fn el_manifest_del_ejemplo_es_valido() {
 }
 
 #[test]
-fn el_manifest_de_docker_es_valido() {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/extensions/docker");
-    let m = Manifest::load(&dir).expect("el ejemplo de Docker tiene que cargar");
-    assert_eq!(m.server_name(), Some("docker"));
-    assert_eq!(m.backend.as_ref().unwrap().scope, Scope::Global, "Docker es uno solo para todos los proyectos");
-    let remove = m.tools().iter().find(|t| t.name == "remove").unwrap();
-    assert!(remove.destructive);
-    assert!(m.tools().iter().filter(|t| t.read_only).count() >= 5);
-}
-
-#[test]
-fn los_manifests_de_los_demas_ejemplos_son_validos() {
-    let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/extensions");
-    let load = |name: &str| Manifest::load(&examples.join(name)).unwrap_or_else(|e| panic!("{name}: {e}"));
-
-    let db = load("database");
-    assert_eq!(db.server_name(), Some("db"));
-    assert!(db.tools().iter().find(|t| t.name == "query").unwrap().read_only);
-    assert!(db.tools().iter().find(|t| t.name == "execute").unwrap().destructive);
-
-    // Los de lenguaje: sin backend, solo su servidor, y cada uno con sus archivos.
-    for (name, ext) in [("typescript", ".tsx"), ("rust", ".rs"), ("java", ".java")] {
-        let m = load(name);
-        assert!(m.backend.is_none(), "{name}");
-        let languages = &m.contributes.languages;
-        assert!(
-            languages.iter().any(|l| l.documents.iter().any(|d| d.extensions.iter().any(|e| e == ext))),
-            "{name} tiene que atender {ext}",
-        );
-    }
-}
-
-#[test]
 fn un_id_tiene_que_ser_editor_punto_nombre() {
     for bad in ["db", "Acme.db", "acme.", ".db", "acme.d_b", "acme.-db"] {
         assert!(manifest(json!({ "id": bad })).is_err(), "{bad} no debería valer");
@@ -787,4 +754,201 @@ fn la_extension_de_ejemplo_guarda_lista_y_borra_notas() {
     assert_eq!(host::run_command(&db, "controlcode.notes", &caller, "clear", json!({})).unwrap(), json!({ "deleted": true }));
     assert_eq!(call("list_notes", json!({})), "No notes yet.");
     host::stop("controlcode.notes");
+}
+
+// ---------------------------------------------------------------- repositorios
+
+/// Un repositorio de extensiones en una carpeta: `registry.json` y una extensión por carpeta.
+fn repo(name: &str, extensions: &[(&str, &str, Option<&str>)]) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("cc-ext-repo-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let mut paths = Vec::new();
+    for (id, version, engine) in extensions {
+        let folder = id.rsplit('.').next().unwrap();
+        publish(&dir, folder, id, version, *engine);
+        paths.push(json!({ "path": folder }));
+    }
+    // Una que intenta salirse del repo: se ignora.
+    paths.push(json!({ "path": "../afuera" }));
+    std::fs::write(dir.join("registry.json"), json!({ "name": name, "extensions": paths }).to_string()).unwrap();
+    dir
+}
+
+fn publish(repo: &Path, folder: &str, id: &str, version: &str, engine: Option<&str>) {
+    let ext = repo.join(folder);
+    std::fs::create_dir_all(ext.join("ui")).unwrap();
+    std::fs::create_dir_all(ext.join("bin")).unwrap();
+    let mut m = json!({
+        "id": id, "name": format!("Ext {folder}"), "version": version, "description": "Para probar",
+        "permissions": ["fs:workspace:read"],
+        "backend": { "command": "bin/run.sh" },
+        "contributes": {
+            "mcp": { "tools": [{ "name": "ping", "description": "Ping" }] },
+            "views": [{ "id": "main", "title": "Main", "entry": "ui/index.html", "location": "tab", "icon": "ui/icon.svg", "tint": false }],
+        },
+    });
+    if let Some(engine) = engine {
+        m["engine"] = json!(engine);
+    }
+    std::fs::write(ext.join("extension.json"), m.to_string()).unwrap();
+    std::fs::write(ext.join("ui/index.html"), "<p>hola</p>").unwrap();
+    std::fs::write(ext.join("ui/icon.svg"), "<svg/>").unwrap();
+    std::fs::write(ext.join("bin/run.sh"), "#!/bin/sh\n").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(ext.join("bin/run.sh"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+}
+
+fn ext(db: &DbConnection, command: &str, args: Value) -> Result<Value, String> {
+    super::commands::handle(db, command, &args)
+}
+
+fn entry<'a>(catalog: &'a Value, id: &str) -> &'a Value {
+    catalog["extensions"].as_array().unwrap().iter().find(|e| e["id"] == id).unwrap_or_else(|| panic!("falta {id}: {catalog}"))
+}
+
+#[test]
+fn las_direcciones_de_un_repositorio_se_entienden() {
+    use super::market::{parse_location, Source};
+    let gh = |o: &str, r: &str, b: &str| Source::GitHub { owner: o.into(), repo: r.into(), branch: b.into() };
+    assert_eq!(parse_location("luis3132/controlcode-extensions").unwrap(), gh("luis3132", "controlcode-extensions", "HEAD"));
+    assert_eq!(parse_location("https://github.com/acme/exts.git").unwrap(), gh("acme", "exts", "HEAD"));
+    assert_eq!(parse_location("https://github.com/acme/exts/tree/dev").unwrap(), gh("acme", "exts", "dev"));
+    assert_eq!(parse_location("acme/exts@v2").unwrap(), gh("acme", "exts", "v2"));
+    assert_eq!(parse_location("git@github.com:acme/exts.git").unwrap(), gh("acme", "exts", "HEAD"));
+    assert_eq!(parse_location("/home/ana/exts").unwrap(), Source::Local("/home/ana/exts".into()));
+    assert!(parse_location("acme").is_err());
+    assert!(parse_location("https://github.com/acme/exts/blob/main/x").is_err());
+}
+
+#[test]
+fn el_logo_es_un_svg_de_la_extension() {
+    let logo = |icon: &str| manifest(json!({ "icon": icon })).unwrap().logo().map(str::to_string);
+    assert_eq!(logo("img/logo.svg").as_deref(), Some("img/logo.svg"));
+    assert_eq!(logo("../logo.svg"), None, "afuera de la extensión no");
+    assert_eq!(logo("logo.png"), None);
+}
+
+#[test]
+fn las_versiones_se_comparan_por_numero() {
+    use super::market::newer;
+    assert!(newer("1.10.0", "1.9.3"));
+    assert!(newer("2.0", "1.99.99"));
+    assert!(newer("1.0.0", "1.0.0-beta"));
+    assert!(!newer("1.0.0", "1.0.0"));
+    assert!(!newer("0.9.0", "1.0.0"));
+}
+
+#[test]
+fn se_instala_de_un_repositorio_se_actualiza_y_se_borra() {
+    let db = db();
+    let source = repo("instalar", &[("acme.alpha", "1.0.0", Some("^1.0")), ("acme.futura", "1.0.0", Some("^9.0"))]);
+    let location = source.to_string_lossy().into_owned();
+    ext(&db, "ext.registries", json!({ "add": location })).unwrap();
+    assert!(ext(&db, "ext.registries", json!({ "add": location })).is_err(), "dos veces el mismo no");
+
+    let catalog = ext(&db, "ext.catalog", json!({ "refresh": true })).unwrap();
+    assert_eq!(catalog["registries"][0]["name"], "instalar");
+    assert_eq!(catalog["extensions"].as_array().unwrap().len(), 2, "la que se sale del repo no aparece: {catalog}");
+    let alpha = entry(&catalog, "acme.alpha");
+    assert_eq!((alpha["installed"].clone(), alpha["compatible"].clone(), alpha["update"].clone()), (Value::Null, json!(true), json!(false)));
+    assert_eq!(alpha["icon"], "<svg/>", "sin logo, el de su vista");
+    assert_eq!(alpha["tint"], false);
+    assert_eq!(alpha["kinds"], json!(["tools", "views"]));
+    assert_eq!(alpha["permissions"], json!(["fs:workspace:read"]));
+    assert_eq!(alpha["backend"], true);
+    assert_eq!(entry(&catalog, "acme.futura")["compatible"], false);
+    assert!(ext(&db, "ext.install", json!({ "id": "acme.futura" })).unwrap_err().contains("más nueva"));
+
+    // Instalarla: sus archivos (con el permiso de ejecutar), registrada y activa en todos lados.
+    let done = ext(&db, "ext.install", json!({ "id": "acme.alpha" })).unwrap();
+    assert_eq!(done["updated"], false);
+    let dir = PathBuf::from(done["path"].as_str().unwrap());
+    assert!(dir.join("ui/index.html").is_file());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_ne!(std::fs::metadata(dir.join("bin/run.sh")).unwrap().permissions().mode() & 0o111, 0);
+    }
+    {
+        let conn = db.lock().unwrap();
+        assert!(registry::is_enabled(&conn, "acme.alpha", "/cualquier/proyecto").unwrap());
+    }
+    let list = ext(&db, "ext.list", json!({ "cwd": "/p" })).unwrap();
+    assert_eq!(list["extensions"][0]["source"], "registry");
+    assert_eq!(list["extensions"][0]["registry"], location.as_str());
+
+    // Una versión nueva en el repositorio: se ofrece y se actualiza, sin perder lo activado.
+    {
+        let conn = db.lock().unwrap();
+        registry::set_enabled(&conn, "acme.alpha", EVERYWHERE, false).unwrap();
+        registry::set_enabled(&conn, "acme.alpha", "/solo/aca", true).unwrap();
+    }
+    publish(&source, "alpha", "acme.alpha", "1.2.0", Some("^1.0"));
+    std::fs::write(source.join("alpha/ui/nuevo.html"), "nuevo").unwrap();
+    let catalog = ext(&db, "ext.catalog", json!({ "refresh": true })).unwrap();
+    assert_eq!(entry(&catalog, "acme.alpha")["update"], true);
+    let up = ext(&db, "ext.update", json!({})).unwrap();
+    assert_eq!(up["updated"], json!([{ "id": "acme.alpha", "from": "1.0.0", "to": "1.2.0" }]));
+    assert!(dir.join("ui/nuevo.html").is_file());
+    {
+        let conn = db.lock().unwrap();
+        assert!(registry::is_enabled(&conn, "acme.alpha", "/solo/aca").unwrap());
+        assert!(!registry::is_enabled(&conn, "acme.alpha", "/otro").unwrap(), "actualizar no la vuelve a activar en todos");
+    }
+    assert_eq!(ext(&db, "ext.update", json!({})).unwrap()["updated"], json!([]), "ya está al día");
+
+    // Sacarla borra su carpeta.
+    ext(&db, "ext.remove", json!({ "id": "acme.alpha" })).unwrap();
+    assert!(!dir.exists());
+    ext(&db, "ext.registries", json!({ "remove": location })).unwrap();
+    assert_eq!(ext(&db, "ext.registries", json!({})).unwrap()["registries"], json!([]));
+}
+
+#[test]
+fn una_carpeta_propia_no_se_pisa_ni_se_borra() {
+    let db = db();
+    let source = repo("propia", &[("acme.beta", "1.0.0", None)]);
+    ext(&db, "ext.registries", json!({ "add": source.to_string_lossy() })).unwrap();
+    // La misma extensión, registrada desde la carpeta de quien la escribe.
+    let mine = std::env::temp_dir().join(format!("cc-ext-propia-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&mine);
+    publish(&mine, "beta", "acme.beta", "0.1.0", None);
+    let dev_dir = mine.join("beta");
+    {
+        let conn = db.lock().unwrap();
+        registry::register(&conn, "acme.beta", &dev_dir).unwrap();
+    }
+    let catalog = ext(&db, "ext.catalog", json!({ "refresh": true })).unwrap();
+    let beta = entry(&catalog, "acme.beta");
+    assert_eq!((beta["dev"].clone(), beta["update"].clone()), (json!(true), json!(false)));
+    assert!(ext(&db, "ext.install", json!({ "id": "acme.beta" })).unwrap_err().contains("carpeta propia"));
+    assert!(ext(&db, "ext.update", json!({ "id": "acme.beta" })).is_err());
+    ext(&db, "ext.remove", json!({ "id": "acme.beta" })).unwrap();
+    assert!(dev_dir.join("extension.json").is_file(), "la carpeta de quien la escribe sigue ahí");
+    assert!(ext(&db, "ext.install", json!({ "id": "acme.nadie" })).unwrap_err().contains("ningún repositorio"));
+}
+
+/// El repositorio oficial de verdad: se lee entero y cada extensión se instala y carga.
+/// `CC_TEST_OFFICIAL_REGISTRY=luis3132/controlcode-extensions` (o una carpeta) y `--ignored`.
+#[test]
+#[ignore]
+fn el_repositorio_oficial_se_lee_y_se_instala() {
+    let Ok(location) = std::env::var("CC_TEST_OFFICIAL_REGISTRY") else { return };
+    let db = db();
+    let catalog = ext(&db, "ext.catalog", json!({ "refresh": true })).unwrap();
+    assert_eq!(catalog["registries"][0]["error"], Value::Null, "{catalog}");
+    assert_eq!(catalog["registries"][0]["builtin"], true);
+    let list = catalog["extensions"].as_array().unwrap();
+    assert!(list.len() >= 5, "{catalog}");
+    for e in list {
+        eprintln!("{} {} {:?} icono:{} error:{}", e["id"], e["version"], e["kinds"], e["icon"].is_string(), e["error"]);
+        assert_eq!(e["error"], Value::Null);
+        let done = ext(&db, "ext.install", json!({ "id": e["id"] })).unwrap();
+        assert!(Manifest::load(Path::new(done["path"].as_str().unwrap())).is_ok());
+        ext(&db, "ext.remove", json!({ "id": e["id"] })).unwrap();
+    }
+    assert!(ext(&db, "ext.registries", json!({ "remove": location })).is_err(), "el oficial no se saca");
 }

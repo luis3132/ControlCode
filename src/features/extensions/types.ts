@@ -18,6 +18,10 @@ export interface ExtInfo {
   commands?: { id: string; title: string }[];
   /** Su `extension.json` no se pudo leer: está registrada pero no aporta nada. */
   error?: string;
+  /** `registry`: instalada desde un repositorio; `dev`: agregada desde una carpeta. */
+  source?: "registry" | "dev";
+  /** El repositorio del que vino, si `source` es `registry`. */
+  registry?: string | null;
 }
 
 export interface ExtList {
@@ -90,4 +94,55 @@ export interface ExtNotify {
   extensionId: string;
   message: string;
   level: "info" | "success" | "warning" | "error";
+}
+
+// ── El catálogo: lo que ofrecen los repositorios de extensiones ──
+
+export type CatalogKind = "tools" | "views" | "commands" | "languages";
+
+/** Una extensión que ofrece un repositorio (`ext.catalog`). */
+export interface CatalogEntry {
+  id: string;
+  name: string;
+  version: string;
+  description: string | null;
+  /** La ubicación del repositorio que la ofrece. */
+  registry: string;
+  /** El SVG de su icono, como texto. */
+  icon: string | null;
+  tint: boolean;
+  kinds: CatalogKind[];
+  /** Los nombres de los lenguajes que suma. */
+  languages: string[];
+  permissions: string[];
+  /** Corre un programa propio. */
+  backend: boolean;
+  /** La versión instalada, o `null`. */
+  installed: string | null;
+  /** Instalada desde una carpeta (`ccode ext dev`): no se actualiza ni se pisa. */
+  dev: boolean;
+  update: boolean;
+  /** La app tiene la API que pide. */
+  compatible: boolean;
+  error: string | null;
+}
+
+export interface CatalogRegistry {
+  location: string;
+  name: string | null;
+  /** El oficial: viene con la app y no se puede quitar. */
+  builtin: boolean;
+  error: string | null;
+}
+
+export interface Catalog {
+  registries: CatalogRegistry[];
+  extensions: CatalogEntry[];
+}
+
+export interface InstallResult {
+  id: string;
+  version: string;
+  path: string;
+  updated: boolean;
 }

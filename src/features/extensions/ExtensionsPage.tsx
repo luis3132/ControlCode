@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { open } from "@tauri-apps/plugin-dialog";
-import { AddIcon, AlertaToast, Button, EmptyState, Switch, Tooltip, TrashIcon } from "neogestify-ui-components";
+import { AddIcon, AlertaToast, AnimateSpin, Button, EmptyState, SegmentedControl, Switch, Tooltip, TrashIcon } from "neogestify-ui-components";
 
 import { arrange } from "@/app/activities/model";
 import { useActivities } from "@/app/activities/registry";
@@ -14,10 +14,12 @@ import { AppDialog } from "@/shared/ui/AppDialog";
 import { PageHeader } from "@/shared/ui/PageHeader";
 
 import { viewActivityId } from "./bridge";
+import { updatesById } from "./catalog";
+import { CatalogView } from "./CatalogView";
 import { ExtIcon } from "./ExtensionsHost";
-import { extDev, extList, extLogs, extRemove, extRestart, extRun, extSetEnabled } from "./ipc";
+import { extCatalog, extDev, extList, extLogs, extRemove, extRestart, extRun, extSetEnabled, extUpdate } from "./ipc";
 import { useExtensionsStore } from "./store";
-import type { ExtInfo, ExtLogs, ExtViewDef } from "./types";
+import type { Catalog, CatalogEntry, ExtInfo, ExtLogs, ExtViewDef } from "./types";
 
 /** La carpeta del workspace en el que se está parado: la de la tab activa. */
 function useCurrentWorkspace(): string | null {
@@ -120,7 +122,9 @@ function RemoveDialog({ ext, onConfirm, onClose }: { ext: ExtInfo; onConfirm: ()
         </>
       }
     >
-      <p className="text-sm text-gray-700 dark:text-gray-300">{t("extensions.remove.body", { name: ext.name ?? ext.id })}</p>
+      <p className="text-sm text-gray-700 dark:text-gray-300">
+        {t(ext.source === "registry" ? "extensions.remove.bodyInstalled" : "extensions.remove.body", { name: ext.name ?? ext.id })}
+      </p>
     </AppDialog>
   );
 }
@@ -169,16 +173,35 @@ function ViewChip({ view, onOpen }: { view: ExtViewDef; onOpen: () => void }) {
   );
 }
 
-function ExtensionCard({ ext, cwd, views, onChanged }: {
+function ExtensionCard({ ext, cwd, views, update, onChanged }: {
   ext: ExtInfo;
   cwd: string;
   views: ExtViewDef[];
+  /** La versión nueva que ofrece su repositorio, si hay. */
+  update?: CatalogEntry;
   onChanged: () => void;
 }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const [logsOpen, setLogsOpen] = useState(false);
   const [removing, setRemoving] = useState(false);
+  const [updating, setUpdating] = useState(false);
+
+  const runUpdate = () => {
+    setUpdating(true);
+    extUpdate(ext.id).then(
+      (r) => {
+        setUpdating(false);
+        const done = r.updated.find((u) => u.id === ext.id);
+        void AlertaToast(ext.name ?? ext.id, t("extensions.catalog.updatedDone", { version: done?.to ?? update?.version }), "success", 6000);
+        onChanged();
+      },
+      (e) => {
+        setUpdating(false);
+        void AlertaToast(ext.name ?? ext.id, String(e), "error", 10000);
+      },
+    );
+  };
 
   const act = (work: Promise<unknown>, done?: string) =>
     work.then(
@@ -213,6 +236,13 @@ function ExtensionCard({ ext, cwd, views, onChanged }: {
           <div className="flex items-center gap-2 min-w-0">
             <span className="truncate text-sm font-semibold text-gray-900 dark:text-white">{ext.name ?? ext.id}</span>
             {ext.version && <span className="shrink-0 text-[11px] text-gray-400 dark:text-white/35">v{ext.version}</span>}
+            {ext.source === "dev" && (
+              <Tooltip content={t("extensions.devHint")} placement="top">
+                <span className="shrink-0 px-1.5 rounded-md text-[10px] font-medium bg-gray-200/70 dark:bg-white/8 text-gray-500 dark:text-white/45">
+                  {t("extensions.catalog.dev")}
+                </span>
+              </Tooltip>
+            )}
             <Tooltip content={t(`extensions.state.${ext.state}`)} placement="top">
               <span className={`w-2 h-2 rounded-full shrink-0 ${STATE_DOT[ext.state]}`} />
             </Tooltip>
@@ -220,6 +250,12 @@ function ExtensionCard({ ext, cwd, views, onChanged }: {
           <div className="truncate font-mono text-[10.5px] text-gray-400 dark:text-white/35" title={ext.path}>{ext.id}</div>
           {ext.description && <p className="mt-1 text-[12.5px] text-gray-600 dark:text-gray-300">{ext.description}</p>}
         </div>
+        {update && (
+          <Button onClick={runUpdate} disabled={updating} className="shrink-0">
+            {updating && <AnimateSpin className="w-3.5 h-3.5" />}
+            {t(updating ? "extensions.catalog.updating" : "extensions.catalog.updateTo", { version: update.version })}
+          </Button>
+        )}
         <Switch
           checked={ext.enabled}
           onChange={(on: boolean) => void act(extSetEnabled(ext.id, cwd, on))}
@@ -291,6 +327,30 @@ export function ExtensionsPage() {
   const loadViews = useExtensionsStore((s) => s.load);
   const [list, setList] = useState<ExtInfo[] | null>(null);
   const [error, setError] = useState("");
+  const [section, setSection] = useState<"installed" | "explore">("installed");
+  const [catalog, setCatalog] = useState<Catalog | null>(null);
+  const [catalogLoading, setCatalogLoading] = useState(false);
+  const [catalogError, setCatalogError] = useState("");
+
+  // El catálogo se pide una vez al abrir la página (para ofrecer actualizaciones en
+  // "Instaladas"), y de nuevo cuando algo cambia o se pide refrescar.
+  const loadCatalog = useCallback((refresh = false) => {
+    if (!cwd) return;
+    setCatalogLoading(true);
+    extCatalog(cwd, refresh).then(
+      (c) => {
+        setCatalog(c);
+        setCatalogError("");
+        setCatalogLoading(false);
+      },
+      (e) => {
+        setCatalogError(String(e));
+        setCatalogLoading(false);
+      },
+    );
+  }, [cwd]);
+  useEffect(() => loadCatalog(), [loadCatalog, version]);
+  const updates = useMemo(() => updatesById(catalog?.extensions ?? []), [catalog]);
 
   const reload = useCallback(() => {
     if (!cwd) return;
@@ -342,9 +402,37 @@ export function ExtensionsPage() {
           />
         )}
 
-        {cwd && error && <p className="mb-4 text-sm text-red-600 dark:text-red-400">{error}</p>}
+        {cwd && (
+          <div className="mb-5">
+            <SegmentedControl
+              size="sm"
+              aria-label={t("extensions.title")}
+              value={section}
+              onChange={(v) => setSection(v as "installed" | "explore")}
+              options={[
+                { value: "installed", label: updates.size > 0 ? t("extensions.section.installedUpdates", { count: updates.size }) : t("extensions.section.installed") },
+                { value: "explore", label: t("extensions.section.explore") },
+              ]}
+            />
+          </div>
+        )}
 
-        {cwd && list && list.length === 0 && (
+        {cwd && section === "explore" && (
+          <CatalogView
+            catalog={catalog}
+            loading={catalogLoading}
+            error={catalogError}
+            onRefresh={() => loadCatalog(true)}
+            onChanged={() => {
+              reload();
+              loadCatalog();
+            }}
+          />
+        )}
+
+        {cwd && section === "installed" && error && <p className="mb-4 text-sm text-red-600 dark:text-red-400">{error}</p>}
+
+        {cwd && section === "installed" && list && list.length === 0 && (
           <EmptyState
             icon={<PuzzleIcon className="w-8 h-8" />}
             title={t("extensions.empty.title")}
@@ -352,10 +440,20 @@ export function ExtensionsPage() {
           />
         )}
 
-        {cwd && list && list.length > 0 && (
+        {cwd && section === "installed" && list && list.length > 0 && (
           <div className="flex flex-col gap-3">
             {list.map((ext) => (
-              <ExtensionCard key={ext.id} ext={ext} cwd={cwd} views={views} onChanged={reload} />
+              <ExtensionCard
+                key={ext.id}
+                ext={ext}
+                cwd={cwd}
+                views={views}
+                update={ext.source === "dev" ? undefined : updates.get(ext.id)}
+                onChanged={() => {
+                  reload();
+                  loadCatalog();
+                }}
+              />
             ))}
             <p className="mt-2 text-[11.5px] text-gray-500 dark:text-white/40">{t("extensions.newTabsNote")}</p>
           </div>

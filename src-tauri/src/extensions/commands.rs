@@ -7,6 +7,7 @@ use tauri::{AppHandle, Manager};
 
 use super::host::{self, Caller};
 use super::manifest::Manifest;
+use super::market;
 use super::registry::{self, EVERYWHERE};
 use crate::database::DbConnection;
 use crate::ipc::protocol::{arg_str, arg_str_opt, arg_u64_opt};
@@ -22,7 +23,7 @@ pub fn run(app: &AppHandle, command: &str, args: &Value) -> Result<Value, String
 pub(super) fn handle(db: &DbConnection, command: &str, args: &Value) -> Result<Value, String> {
     let result = handle_inner(db, command, args);
     // Las ventanas abiertas vuelven a pedir la lista: sus vistas y la página de extensiones.
-    if result.is_ok() && matches!(command, "ext.dev" | "ext.enable" | "ext.disable" | "ext.remove") {
+    if result.is_ok() && matches!(command, "ext.dev" | "ext.enable" | "ext.disable" | "ext.remove" | "ext.install" | "ext.update") {
         super::api::emit(super::api::CHANGED_EVENT, json!({}));
     }
     result
@@ -46,9 +47,12 @@ fn handle_inner(db: &DbConnection, command: &str, args: &Value) -> Result<Value,
             let mut out = Vec::new();
             for entry in entries {
                 let enabled = registry::is_enabled(&*conn()?, &entry.id, &workspace)?;
+                let managed = market::is_managed(&entry.dir);
                 let mut item = json!({
                     "id": entry.id,
                     "path": entry.dir.to_string_lossy(),
+                    "source": if managed { "registry" } else { "dev" },
+                    "registry": if managed { market::origin_of(&entry.dir) } else { None },
                     "enabled": enabled,
                     "state": host::state(&entry.id),
                 });
@@ -110,11 +114,34 @@ fn handle_inner(db: &DbConnection, command: &str, args: &Value) -> Result<Value,
             Ok(json!({ "id": id, key: workspace, "note": if enabled { NEW_TAB } else { "Las tabs abiertas la siguen listando, pero sus llamadas fallan." } }))
         }
         "ext.remove" => {
-            let id = registry::find(&*conn()?, &arg_str(args, "id")?)?.id;
+            let entry = registry::find(&*conn()?, &arg_str(args, "id")?)?;
+            let id = entry.id;
             host::stop(&id);
             crate::lsp::forget_extension(&id);
             registry::unregister(&*conn()?, &id)?;
-            Ok(json!({ "id": id, "removed": true, "note": "Su carpeta y lo que guardó no se tocaron." }))
+            // La instalada desde un repositorio se borra; una carpeta propia nunca se toca.
+            let note = if market::delete_managed(&entry.dir) {
+                "Se borró. Lo que guardó (su storage y sus descargas) queda, por si la volvés a instalar."
+            } else {
+                "Su carpeta y lo que guardó no se tocaron."
+            };
+            Ok(json!({ "id": id, "removed": true, "note": note }))
+        }
+        "ext.catalog" | "ext.search" => {
+            let refresh = args.get("refresh").and_then(Value::as_bool).unwrap_or(false);
+            market::catalog_json(db, refresh, arg_str_opt(args, "query").as_deref())
+        }
+        "ext.install" => market::install(db, &arg_str(args, "id")?, arg_str_opt(args, "registry").as_deref()),
+        "ext.update" => market::update(db, arg_str_opt(args, "id").as_deref()),
+        "ext.registries" => {
+            if let Some(add) = arg_str_opt(args, "add") {
+                market::add_registry(db, &add)?;
+            }
+            if let Some(remove) = arg_str_opt(args, "remove") {
+                market::remove_registry(db, &remove)?;
+            }
+            let list: Vec<Value> = market::registries(db).into_iter().map(|(location, builtin)| json!({ "location": location, "builtin": builtin })).collect();
+            Ok(json!({ "registries": list }))
         }
         "ext.restart" => {
             let id = registry::find(&*conn()?, &arg_str(args, "id")?)?.id;

@@ -29,6 +29,9 @@ pub struct Manifest {
     pub engine: Option<String>,
     #[serde(default)]
     pub description: String,
+    /// Su logo en el catálogo (un SVG de la extensión, con sus colores). Sin él, el ícono de
+    /// su primera vista.
+    pub icon: Option<String>,
     pub backend: Option<BackendSpec>,
     /// Lo que pide de la API del host, más allá de lo que tiene cualquiera (ver [`PERMISSIONS`]).
     #[serde(default)]
@@ -363,6 +366,12 @@ impl Manifest {
         self.permissions.iter().any(|p| p == permission)
     }
 
+    /// Su logo, si es un SVG de adentro de la extensión. Uno que no lo es se ignora: no
+    /// vale romper la extensión entera por su dibujo.
+    pub fn logo(&self) -> Option<&str> {
+        self.icon.as_deref().filter(|i| i.ends_with(".svg") && stays_inside(i))
+    }
+
     pub fn tools(&self) -> &[Tool] {
         self.contributes.mcp.as_ref().map(|m| m.tools.as_slice()).unwrap_or_default()
     }
@@ -505,7 +514,7 @@ fn check_command(field: &str, spec: &CommandSpec) -> Result<(), String> {
 }
 
 /// `1`, `1.0`, `^1.0`: la mayor tiene que ser la de la app, y la menor no puede ser más nueva.
-fn check_engine(engine: &str) -> Result<(), String> {
+pub(crate) fn check_engine(engine: &str) -> Result<(), String> {
     let mut parts = engine.trim().trim_start_matches('^').split('.');
     let major = parts.next().and_then(|p| p.parse::<u32>().ok());
     let minor = parts.next().map_or(Some(0), |p| p.parse::<u32>().ok());

@@ -1,15 +1,35 @@
 # Escribir una extensión
 
-Guía de lo que ya funciona (fases 1, 2 y lenguajes del [plan](extensiones.md)). Los ejemplos:
+Guía de lo que ya funciona (fases 1, 2 y lenguajes del [plan](extensiones.md)).
 
 - [`examples/extensions/notes`](../examples/extensions/notes): lo mínimo. Notas compartidas entre la persona y sus agentes, con tools, un comando y una vista que se actualiza en vivo.
-- [`examples/extensions/docker`](../examples/extensions/docker): un gestor de contenedores al estilo Docker Desktop, con búsqueda en Docker Hub, logs en vivo y las mismas acciones como tools para los agentes.
-- [`examples/extensions/database`](../examples/extensions/database): PostgreSQL, MySQL/MariaDB y SQLite, con un explorador lateral que abre las tablas en una pestaña, y consultas de solo lectura para los agentes.
-- [`examples/extensions/typescript`](../examples/extensions/typescript), [`rust`](../examples/extensions/rust) y [`java`](../examples/extensions/java): solo declaran su servidor de lenguaje (ver [Lenguajes](#lenguajes-un-servidor-lsp)).
+- Las oficiales están en su propio repositorio, [luis3132/controlcode-extensions](https://github.com/luis3132/controlcode-extensions): Database (PostgreSQL, MySQL/MariaDB y SQLite), Docker, y TypeScript/JavaScript, Rust y Java, que solo declaran su servidor de lenguaje (ver [Lenguajes](#lenguajes-un-servidor-lsp)).
 
 > **Una extensión con backend corre con los permisos del usuario.** Los `permissions` limitan lo que le pide a la app, no lo que hace su proceso por su cuenta. Instalá solo extensiones en las que confíes.
 
 Los agentes tienen la skill `controlcode-extensions`, que viene con la app: pediles "haceme una extensión que…" y saben el formato, el protocolo y cómo probarla.
+
+## Instalar desde un repositorio
+
+La app trae configurado el repositorio oficial. **Extensiones → Explorar** muestra lo que ofrece, con lo que pide cada una antes de instalarla:
+
+```sh
+ccode ext search [texto]                    # el catálogo
+ccode ext install controlcode.database      # la baja y la activa en todos los proyectos
+ccode ext update [<id>]                     # a la última versión (sin id: todas)
+ccode ext registries --add acme/mis-extensiones   # sumar otro repositorio
+```
+
+Un repositorio es una carpeta (o un repo público de GitHub) con un `registry.json` que dice qué carpetas son extensiones. Lo demás sale del `extension.json` de cada una:
+
+```json
+{ "name": "Acme", "extensions": [{ "path": "db" }, { "path": "rust" }] }
+```
+
+- Se instalan en `~/.controlcode/extensions/installed/<id>`. Al sacarlas, esa carpeta se borra (lo que guardaron con `storage` y sus descargas quedan).
+- Hay versión nueva cuando el `version` del repositorio es mayor que el instalado. Actualizar no cambia en qué proyectos está activa.
+- Lo registrado con `ccode ext dev` es de quien lo escribe: nunca se pisa ni se borra. Para instalar la del repositorio, primero `ccode ext remove`.
+- `icon` en el manifest: su logo en el catálogo (un SVG con sus colores). Sin él, el ícono de su primera vista.
 
 ## Probarla mientras la escribís
 

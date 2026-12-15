@@ -26,7 +26,7 @@ fn db(app: &AppHandle) -> Result<DbConnection, String> {
 #[tauri::command]
 pub async fn ext_command(app: AppHandle, command: String, args: Value) -> Result<Value, String> {
     const ALLOWED: &[&str] =
-        &["ext.list", "ext.dev", "ext.enable", "ext.disable", "ext.remove", "ext.restart", "ext.logs", "ext.run"];
+        &["ext.list", "ext.dev", "ext.enable", "ext.disable", "ext.remove", "ext.restart", "ext.logs", "ext.run", "ext.catalog", "ext.install", "ext.update", "ext.registries"];
     if !ALLOWED.contains(&command.as_str()) {
         return Err(format!("{command} no se pide desde acá"));
     }

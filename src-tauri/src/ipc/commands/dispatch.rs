@@ -90,6 +90,11 @@ pub fn dispatch(app: &AppHandle, command: &str, args: &Value) -> Response {
         "ext.restart" => crate::extensions::run(app, command, args),
         "ext.logs" => crate::extensions::run(app, command, args),
         "ext.run" => crate::extensions::run(app, command, args),
+        "ext.search" => crate::extensions::run(app, command, args),
+        "ext.catalog" => crate::extensions::run(app, command, args),
+        "ext.install" => crate::extensions::run(app, command, args),
+        "ext.update" => crate::extensions::run(app, command, args),
+        "ext.registries" => crate::extensions::run(app, command, args),
         "app.status" => app_status(app),
         // Subprocesos: los procesos largos que un agente (o la CLI) le pide a la app que
         // corra por él. Cada uno ve los de su workspace.
