@@ -5,8 +5,11 @@ import { Button, Kbd } from "neogestify-ui-components";
 import { useRunsStore } from "@/features/runs/store";
 import type { PendingApproval } from "@/features/runs/types";
 
-import { useChatStore } from "./store";
 import type { PermissionMode } from "./types";
+
+/** El store del chat se carga al decidir y no al importar: arrastra `i18n`, que lee
+ *  `localStorage` al cargarse, y `ToolCard` (que dibuja esta tarjeta) se prueba en Node. */
+const chatStore = () => import("./store").then((m) => m.useChatStore.getState());
 
 /**
  * Lo que reemplaza al diálogo del plan de Claude Code (`ExitPlanMode`): el plan ya se ve
@@ -27,8 +30,8 @@ export function PlanCard({ approval, focused }: { approval: PendingApproval; foc
   const approve = (mode: PermissionMode) => {
     if (busy) return;
     setBusy(true);
-    if (tabId) useChatStore.getState().setMode(tabId, mode);
-    decideApproval(approval.id, true, false).catch(() => setBusy(false));
+    const setMode = tabId ? chatStore().then((store) => store.setMode(tabId, mode)) : Promise.resolve();
+    setMode.then(() => decideApproval(approval.id, true, false)).catch(() => setBusy(false));
   };
 
   const keepPlanning = () => {
@@ -36,7 +39,7 @@ export function PlanCard({ approval, focused }: { approval: PendingApproval; foc
     setBusy(true);
     const text = feedback.trim();
     decideApproval(approval.id, false, false)
-      .then(() => { if (tabId && text) useChatStore.getState().send(tabId, { text, images: [] }); })
+      .then(async () => { if (tabId && text) (await chatStore()).send(tabId, { text, images: [] }); })
       .catch(() => setBusy(false));
   };
 
