@@ -91,7 +91,8 @@ export async function runDocRequest(cwd: string, request: Request, owner: ViewOw
       } else if (source === "browser") {
         // La captura de lo que muestra el navegador del agente, como la de browser_screenshot,
         // copiada al proyecto: la de browser_screenshot vive en una carpeta temporal.
-        const reply = await runBrowserRequest(cwd, { op: "screenshot" }, owner);
+        const tab = typeof request.tab === "number" ? request.tab : undefined;
+        const reply = await runBrowserRequest(cwd, tab === undefined ? { op: "screenshot" } : { op: "screenshot", tab }, owner);
         const temp = /saved to:\n(.+)\n/.exec(reply)?.[1]?.trim();
         if (!temp) throw new Error("No se pudo capturar el navegador");
         const file = await readFile(temp);
