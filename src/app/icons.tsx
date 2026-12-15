@@ -530,3 +530,33 @@ export function SlidesIcon({ className }: IconProps) {
     </svg>
   );
 }
+
+/** Extensión: la pieza de rompecabezas, lo que se le agrega a la app. */
+export function PuzzleIcon({ className }: IconProps) {
+  return (
+    <svg {...BASE} className={className}>
+      <path d="M9 4.5a2 2 0 1 1 4 0V6h3a1 1 0 0 1 1 1v3h1.5a2 2 0 1 1 0 4H17v3a1 1 0 0 1-1 1h-3v-1.5a2 2 0 1 0-4 0V18H6a1 1 0 0 1-1-1v-3h1.5a2 2 0 1 0 0-4H5V7a1 1 0 0 1 1-1h3z" />
+    </svg>
+  );
+}
+
+/** Chinche: fijar algo en una barra. */
+export function PinIcon({ className }: IconProps) {
+  return (
+    <svg {...BASE} className={className}>
+      <path d="M9 4h6l-1 5 3 3v2H7v-2l3-3z" />
+      <path d="M12 14v6" />
+    </svg>
+  );
+}
+
+/** Problemas: el triángulo de advertencia, como en la barra de estado de un IDE. */
+export function ProblemsIcon({ className }: IconProps) {
+  return (
+    <svg {...BASE} className={className}>
+      <path d="M10.3 4.2 2.7 17.5A2 2 0 0 0 4.4 20.5h15.2a2 2 0 0 0 1.7-3L13.7 4.2a2 2 0 0 0-3.4 0z" />
+      <path d="M12 9.5v4" />
+      <path d="M12 17h.01" />
+    </svg>
+  );
+}

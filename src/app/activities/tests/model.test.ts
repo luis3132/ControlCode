@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { arrange, EMPTY, hide, moveTo, parsePlacement, sideOf, slotAt, type Placeable } from "../model";
+import { arrange, EMPTY, hide, moveTo, parsePlacement, sideOf, slotAt, unplaced, type Placeable } from "../model";
 
 const ALL: Placeable[] = [
   { id: "carpetas", zone: "left" }, { id: "sesiones", zone: "left" }, { id: "ajustes", zone: "leftEnd" },
@@ -16,6 +16,25 @@ describe("arrange", () => {
     const saved = moveTo(ALL, EMPTY, "buscar", "left", 0);
     const withExt = [...ALL, { id: "acme.db", zone: "right" as const }];
     expect(arrange(withExt, saved)).toMatchObject({ left: ["buscar", "carpetas", "sesiones"], right: ["archivos", "acme.db"] });
+  });
+});
+
+describe("atajos opcionales", () => {
+  const withShortcut = [...ALL, { id: "acme.docker.manager", zone: "left" as const, optional: true }];
+
+  it("no aparecen hasta que se fijan, y fijados se quedan", () => {
+    expect(arrange(withShortcut, EMPTY).left).toEqual(["carpetas", "sesiones"]);
+    expect(unplaced(withShortcut, EMPTY)).toEqual(["acme.docker.manager"]);
+    const pinned = moveTo(withShortcut, EMPTY, "acme.docker.manager", "top");
+    expect(arrange(withShortcut, pinned).top).toEqual(["acme.docker.manager"]);
+    expect(unplaced(withShortcut, pinned)).toEqual([]);
+  });
+
+  it("quitarlo lo devuelve a la lista de los que se pueden fijar", () => {
+    const pinned = moveTo(withShortcut, EMPTY, "acme.docker.manager", "left");
+    const removed = hide(withShortcut, pinned, "acme.docker.manager");
+    expect(arrange(withShortcut, removed).left).toEqual(["carpetas", "sesiones"]);
+    expect(unplaced(withShortcut, removed)).toEqual(["acme.docker.manager"]);
   });
 });
 

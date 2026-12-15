@@ -104,7 +104,15 @@ pub fn notify_changed(app: &AppHandle, task_id: &str) {
 /// Si no hay `ccode` —una build de desarrollo sin el binario al lado— se corre sin broker
 /// en vez de fallar: el agente igual sirve, solo que sin poder pedir permiso.
 fn write_mcp_config(app: &AppHandle, task_id: &str) -> Option<PathBuf> {
-    crate::ipc::mcp::write_config(app, task_id, &["mcp", "--task", task_id])
+    // Las extensiones activas en el proyecto del run, cada una su servidor.
+    let workspace = app
+        .try_state::<crate::database::DbConnection>()
+        .and_then(|db| db.lock().ok().and_then(|conn| crate::runs::task_folders(&conn, task_id).ok()))
+        .map(|(workspace, _)| workspace);
+    let extensions = workspace
+        .map(|w| crate::extensions::agents::for_app(app, &w, &["--task", task_id]))
+        .unwrap_or_default();
+    crate::ipc::mcp::write_config_with(app, task_id, &["mcp", "--task", task_id], &extensions)
 }
 
 /// Dónde va el NDJSON crudo de una tarea.

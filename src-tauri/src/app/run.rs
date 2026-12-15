@@ -27,8 +27,26 @@ pub fn run() {
         // webview no es fiable en los tres motores, y en macOS pregunta cada vez.
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(crate::updates::plugin())
+        // La interfaz de las extensiones (ver `extensions::protocol`).
+        .register_asynchronous_uri_scheme_protocol(crate::extensions::protocol::SCHEME, crate::extensions::protocol::handle)
         .manage(db_conn)
         .invoke_handler(tauri::generate_handler![
+            crate::extensions::ui::ext_command,
+            crate::extensions::ui::ext_views,
+            crate::extensions::ui::ext_ui_call,
+            crate::extensions::ui::ext_ui_host,
+            crate::extensions::ui::ext_view_opened,
+            crate::lsp::ui::lsp_open,
+            crate::lsp::ui::lsp_change,
+            crate::lsp::ui::lsp_save,
+            crate::lsp::ui::lsp_close,
+            crate::lsp::ui::lsp_completion,
+            crate::lsp::ui::lsp_hover,
+            crate::lsp::ui::lsp_definition,
+            crate::lsp::ui::lsp_references,
+            crate::lsp::ui::lsp_format,
+            crate::lsp::ui::lsp_diagnostics,
+            crate::lsp::ui::lsp_servers,
             crate::android::commands::android_status,
             crate::android::commands::android_frame,
             crate::android::commands::android_input,
@@ -413,6 +431,7 @@ pub fn run() {
             // ventanas: varios comandos necesitan que exista al menos una para responder.
             // Los subprocesos se enteran de cuándo termina cada PTY, haya o no ventana.
             crate::procs::init(app.handle());
+            crate::extensions::ui::init(app.handle());
             crate::ipc::start(app.handle().clone());
             Ok(())
         })
@@ -434,6 +453,8 @@ pub fn run() {
                 crate::runs::kill_all_tasks();
                 crate::chat::kill_all();
                 crate::ios::stop_all();
+                crate::extensions::stop_all();
+                crate::lsp::stop_all();
             }
             if let tauri::RunEvent::ExitRequested { api, .. } = event {
                 let windows = app_handle.webview_windows();

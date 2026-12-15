@@ -68,6 +68,14 @@ export function hideActivity(id: string): void {
   foldEmpty();
 }
 
+/** Pone un atajo en su barra de fábrica, o lo saca. */
+export function setPinned(id: string, pinned: boolean): void {
+  const a = useActivities.getState().activities.find((x) => x.id === id);
+  if (!a) return;
+  if (pinned) moveActivity(id, a.zone);
+  else hideActivity(id);
+}
+
 function foldEmpty(): void {
   const zones = currentZones();
   for (const side of ["left", "right"] as const) {

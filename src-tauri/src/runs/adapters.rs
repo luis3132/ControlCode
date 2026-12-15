@@ -163,12 +163,29 @@ impl OpenCode {
     fn config(ctx: &LaunchCtx) -> String {
         let prefix = crate::ipc::mcp::tool_prefix(crate::agents::McpStyle::OpencodeConfig);
         // El mismo servidor que se le pasa a Claude Code en el `--mcp-config` de la tarea.
-        let server = ctx
+        let servers = ctx
             .mcp_config
             .as_ref()
             .and_then(|p| std::fs::read_to_string(p).ok())
             .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
-            .and_then(|v| v.pointer(&format!("/mcpServers/{}", crate::ipc::mcp::SERVER_NAME)).cloned());
+            .and_then(|v| v.get("mcpServers").and_then(Value::as_object).cloned())
+            .unwrap_or_default();
+        let server = servers.get(crate::ipc::mcp::SERVER_NAME).cloned();
+        // Las de las extensiones. Sin terminal, su "ask" es un rechazo: una tarea de
+        // OpenCode las ve pero no las puede usar sin una regla propia del usuario.
+        let extensions: Vec<crate::extensions::agents::McpServer> = servers
+            .iter()
+            .filter(|(name, _)| name.as_str() != crate::ipc::mcp::SERVER_NAME)
+            .map(|(name, s)| crate::extensions::agents::McpServer {
+                name: name.clone(),
+                program: s.get("command").and_then(Value::as_str).unwrap_or_default().to_string(),
+                args: s
+                    .get("args")
+                    .and_then(Value::as_array)
+                    .map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect())
+                    .unwrap_or_default(),
+            })
+            .collect();
         let mut config = match server {
             Some(server) => {
                 let program = server.get("command").and_then(Value::as_str).unwrap_or_default().to_string();
@@ -184,6 +201,7 @@ impl OpenCode {
             }
             None => json!({}),
         };
+        crate::extensions::agents::add_to_opencode(&mut config, &extensions);
         let permission = config
             .as_object_mut()
             .map(|c| c.entry("permission").or_insert_with(|| json!({})))

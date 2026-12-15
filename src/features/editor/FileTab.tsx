@@ -10,6 +10,8 @@ import { scmFileAt } from "@/features/scm/ipc";
 import { useViewTabsStore } from "@/features/tabs/viewStore";
 import { relativeTo, type FileView } from "@/features/tabs/viewTabs";
 
+import { lspNotifySaved } from "@/features/lsp/codemirror";
+
 import { CodeEditor, type EditorHandle } from "./CodeEditor";
 import { fileStat, readFile, writeFile, type FileContent } from "./ipc";
 import { isMarkdownPath, rememberMarkdownPreview } from "./markdown";
@@ -134,10 +136,12 @@ export function FileTab({ view, active, focused = active }: { view: FileView; ac
     if (!editor.current || saving) return;
     setSaving(true);
     try {
-      const outcome = await writeFile(view.path, editor.current.getDoc(), overwrite ? null : mtime.current);
+      const text = editor.current.getDoc();
+      const outcome = await writeFile(view.path, text, overwrite ? null : mtime.current);
       if (outcome.kind === "conflict") {
         setBanner("conflict");
       } else {
+        lspNotifySaved(view.path, text);
         mtime.current = outcome.mtime;
         ignoredMtime.current = null;
         setDirty(false);
@@ -308,6 +312,7 @@ export function FileTab({ view, active, focused = active }: { view: FileView; ac
         ) : content.kind === "text" ? (
           <CodeEditor
             path={view.path}
+            cwd={view.cwd}
             doc={content.content}
             onDirty={() => setDirty(true)}
             onSave={() => save()}

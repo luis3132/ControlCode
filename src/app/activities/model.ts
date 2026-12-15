@@ -27,6 +27,9 @@ export const EMPTY: Placement = { zones: {}, hidden: [] };
 export interface Placeable {
   id: string;
   zone: Zone;
+  /** No aparece hasta que alguien la ponga en una barra: un atajo que se fija, no un botón
+   *  más que llega solo. `zone` es dónde cae al fijarla. */
+  optional?: boolean;
 }
 
 /** Qué lleva cada barra. Las que la persona nunca movió van al final de la suya, en el orden
@@ -35,8 +38,14 @@ export function arrange(activities: Placeable[], saved: Placement): Record<Zone,
   const known = new Set(activities.map((a) => a.id));
   const out = Object.fromEntries(ZONES.map((z) => [z, (saved.zones[z] ?? []).filter((id) => known.has(id))])) as Record<Zone, string[]>;
   const placed = new Set([...ZONES.flatMap((z) => saved.zones[z] ?? []), ...saved.hidden]);
-  for (const a of activities) if (!placed.has(a.id)) out[a.zone].push(a.id);
+  for (const a of activities) if (!placed.has(a.id) && !a.optional) out[a.zone].push(a.id);
   return out;
+}
+
+/** Las que no están en ninguna barra: las escondidas y los atajos sin fijar. */
+export function unplaced(activities: Placeable[], saved: Placement): string[] {
+  const shown = new Set(Object.values(arrange(activities, saved)).flat());
+  return activities.filter((a) => !shown.has(a.id)).map((a) => a.id);
 }
 
 /**

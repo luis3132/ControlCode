@@ -4,6 +4,7 @@ import { useLocation } from "react-router-dom";
 import { DeviceTab } from "@/features/android/DeviceTab";
 import { agentIsActing } from "@/features/browser/agentFocusGuard";
 import { BrowserTab } from "@/features/browser/BrowserTab";
+import { ExtensionTab } from "@/features/extensions/ExtensionTab";
 import { DiffTab } from "@/features/editor/DiffTab";
 import { FileTab } from "@/features/editor/FileTab";
 import { IosTab } from "@/features/ios/IosTab";
@@ -14,7 +15,7 @@ import { useViewTabsStore } from "@/features/tabs/viewStore";
 import { useDocumentVisible } from "@/shared/useDocumentVisible";
 
 /**
- * Donde se dibujan las tabs de archivo, diff y navegador: encima de las terminales.
+ * Donde se dibujan las tabs de archivo, diff, navegador y extensiones: encima de las terminales.
  *
  * Una vez abiertas quedan montadas, igual que las terminales, y solo las visibles se ven —
  * una por grupo—: un navegador que se desmonta pierde la página y su estado; un editor, el
@@ -89,6 +90,7 @@ export function ViewTabsHost() {
             {view.kind === "browser" && <BrowserTab view={view} active={focused} shown={shown && onWorkspace && docVisible} />}
             {view.kind === "android" && <DeviceTab view={view} shown={shown && onWorkspace && docVisible} />}
             {view.kind === "ios" && <IosTab view={view} shown={shown && onWorkspace && docVisible} />}
+            {view.kind === "extension" && <ExtensionTab view={view} />}
           </div>
         );
       })}

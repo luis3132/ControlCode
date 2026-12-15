@@ -1,0 +1,99 @@
+/* Estilos opcionales para que una vista se vea como la app: <link rel="stylesheet" href="/_/base.css">.
+   Los colores son las variables --cc-* que la app le pasa a cada vista (y cambian con el tema). */
+:root {
+  color-scheme: var(--cc-scheme, dark);
+}
+* {
+  box-sizing: border-box;
+}
+html,
+body {
+  margin: 0;
+  background: var(--cc-bg, #1e1e1e);
+  color: var(--cc-fg, #ddd);
+  font: 13px/1.5 var(--cc-font, system-ui, sans-serif);
+}
+body {
+  padding: 12px;
+}
+a {
+  color: var(--cc-accent, #4c9aff);
+}
+h1,
+h2,
+h3 {
+  margin: 0 0 8px;
+  font-weight: 600;
+}
+h1 {
+  font-size: 16px;
+}
+h2 {
+  font-size: 14px;
+}
+h3 {
+  font-size: 13px;
+}
+code,
+pre,
+kbd {
+  font-family: var(--cc-font-mono, ui-monospace, monospace);
+  font-size: 12px;
+}
+pre {
+  background: var(--cc-bg-soft, #252525);
+  border: 1px solid var(--cc-border, #333);
+  border-radius: 6px;
+  padding: 8px;
+  overflow: auto;
+}
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+  background: var(--cc-bg-soft, #252525);
+  border: 1px solid var(--cc-border, #333);
+  border-radius: 6px;
+  padding: 4px 10px;
+}
+input:focus,
+select:focus,
+textarea:focus,
+button:focus-visible {
+  outline: 1px solid var(--cc-accent, #4c9aff);
+  outline-offset: 0;
+}
+button {
+  cursor: pointer;
+}
+button:hover {
+  border-color: var(--cc-accent, #4c9aff);
+}
+button.primary {
+  background: var(--cc-accent, #4c9aff);
+  border-color: var(--cc-accent, #4c9aff);
+  color: var(--cc-accent-fg, #fff);
+}
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+table {
+  border-collapse: collapse;
+  width: 100%;
+}
+th,
+td {
+  text-align: left;
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--cc-border, #333);
+}
+th {
+  color: var(--cc-fg-muted, #999);
+  font-weight: 500;
+}
+.muted {
+  color: var(--cc-fg-muted, #999);
+}

@@ -67,6 +67,37 @@ OBSERVAR TABS (modo push — evita el polling)
   watch list                                  Tabs observadas y el límite vigente
   watch wait [--timeout 300] [--max 20]       Espera a que alguna tenga novedades
 
+EXTENSIONES (las que suman tools a los agentes de un proyecto)
+  ext list                                    Las que hay, y cuáles están activas acá
+  ext dev [<carpeta>] [--all]                 Registra la extensión de esa carpeta (la
+                                              de acá si no decís) y la activa en este
+                                              proyecto; --all: en todos
+  ext enable <id> [--all]                     La activa en este proyecto (o en todos)
+  ext disable <id> [--all]                    La desactiva en este proyecto (o en todos)
+  ext search [<texto>]                        Las que ofrecen los repositorios (el oficial
+                                              y los que sumes)
+  ext install <id> [--registry <repo>]        La instala y la activa en todos los proyectos
+  ext update [<id>]                           A la última versión (sin id: todas)
+  ext registries [--add <repo>] [--remove <repo>]
+                                              De dónde se instalan: owner/repo, su URL
+                                              de GitHub o una carpeta con registry.json
+  ext remove <id>                             La saca (si vino de un repositorio, la
+                                              borra; una carpeta propia no se toca)
+  ext logs <id> [--lines 100]                 Lo que escribió su proceso
+  ext restart <id>                            Lo para; la próxima llamada lo relanza
+  ext run <id>.<comando> [--json-args '{}']   Corre uno de sus comandos
+
+  Los agentes ven sus tools en las tabs que se abran después de activarla.
+
+LENGUAJES (con una extensión de lenguaje activa: TypeScript, Rust, Java…)
+  lsp diagnostics [<archivo>] [--wait-s 30]   Errores y advertencias del servidor del
+                                              lenguaje, los mismos que subraya el editor
+  lsp definition <archivo> <línea> <columna>  Dónde está definido lo que hay ahí (desde 1)
+  lsp references <archivo> <línea> <columna>  Dónde se usa
+  lsp hover <archivo> <línea> <columna>       Su tipo y su documentación
+  lsp symbols [<texto>] [--path <archivo>]    Buscar funciones y tipos por nombre, o el
+                                              índice de un archivo
+
 VENTANAS
   window list                                 Ventanas abiertas
   window create                               Abre una ventana nueva
@@ -272,7 +303,7 @@ impl CliError {
 }
 
 fn with_caller_cwd(command: &str, mut args: Value) -> Value {
-    if command.starts_with("proc.")
+    if (command.starts_with("proc.") || command.starts_with("ext.") || command.starts_with("lsp."))
         && args.get("cwd").is_none()
         && let Ok(dir) = std::env::current_dir()
     {
@@ -314,6 +345,14 @@ fn positionals(command: &str) -> &'static [&'static str] {
         "proc.start" => &["command"],
         "proc.send" => &["id", "text"],
         "proc.output" | "proc.wait" | "proc.stop" | "proc.restart" => &["id"],
+        // `ccode ext dev ./mi-extension`, `ccode ext logs acme.db`, `ccode ext run acme.db.connect`.
+        "ext.dev" => &["path"],
+        "ext.enable" | "ext.disable" | "ext.remove" | "ext.restart" | "ext.logs" | "ext.run" | "ext.install" | "ext.update" => &["id"],
+        "ext.search" => &["query"],
+        // `ccode lsp diagnostics src/main.rs`, `ccode lsp definition src/main.rs 12 5`.
+        "lsp.diagnostics" => &["path"],
+        "lsp.hover" | "lsp.definition" | "lsp.references" => &["path", "line", "column"],
+        "lsp.symbols" => &["query"],
         _ => &[],
     }
 }
@@ -498,6 +537,21 @@ fn read_timeout_for(command: &str, args: &Value) -> Duration {
             let default = if command == "proc.wait" { 120 } else if waits { 60 } else { 5 };
             Duration::from_secs(asked.unwrap_or(default).min(1800) + 20)
         }
+        // Una tool de una extensión puede pedir hasta media hora; un comando, uno.
+        "ext.call" => Duration::from_secs(controlcode_lib::extensions::manifest::MAX_TOOL_SECS + 30),
+        "ext.run" => Duration::from_secs(90),
+        // Bajan archivos de GitHub, uno por uno.
+        "ext.install" | "ext.update" => Duration::from_secs(600),
+        "ext.search" | "ext.catalog" | "ext.registries" => Duration::from_secs(120),
+        // Esperan a que el servidor termine de analizar (la primera vez, minutos).
+        "lsp.diagnostics" => {
+            let p = args.get("args").filter(|a| a.is_object()).unwrap_or(args);
+            let wait = ["wait_s", "waitS"].iter().find_map(|k| p.get(*k).and_then(|v| v.as_u64().or_else(|| v.as_str()?.parse().ok())));
+            Duration::from_secs(wait.unwrap_or(30).min(300) + 60)
+        }
+        "lsp.hover" | "lsp.definition" | "lsp.references" | "lsp.symbols" => Duration::from_secs(180),
+        // Apagar su proceso le da unos segundos para cerrar.
+        "ext.dev" | "ext.disable" | "ext.remove" | "ext.restart" => Duration::from_secs(20),
         // Parar espera unos segundos a que se vaya por las buenas.
         "proc.stop" | "proc.restart" => Duration::from_secs(45),
         "run.approve" => {
@@ -623,7 +677,7 @@ fn run_mcp(args: &[String]) -> ExitCode {
     while let Some(flag) = rest.next() {
         match flag.as_str() {
             "--approvals" => approvals = true,
-            name @ ("--task" | "--cwd" | "--tab" | "--prefix") => {
+            name @ ("--task" | "--cwd" | "--tab" | "--prefix" | "--ext") => {
                 let Some(value) = rest.next() else {
                     eprintln!("Falta el valor de {name}");
                     return ExitCode::from(EXIT_USAGE);
@@ -649,29 +703,34 @@ fn run_mcp(args: &[String]) -> ExitCode {
         },
         (None, None) => {
             eprintln!(
-                "Uso: ccode mcp --task <id-de-tarea> | --cwd <carpeta> [--tab <id-de-tab> [--approvals]] [--prefix <prefijo>]"
+                "Uso: ccode mcp --task <id-de-tarea> | --cwd <carpeta> [--tab <id-de-tab> [--approvals]] [--prefix <prefijo>] [--ext <extensión>]"
             );
             return ExitCode::from(EXIT_USAGE);
         }
     };
     // Lo que esta TUI le antepone al nombre de cada tool. Vacío = no antepone nada.
     let prefix = flags.remove("--prefix").unwrap_or_default();
+    let extension = flags.remove("--ext");
+    if extension.is_some() && approvals {
+        eprintln!("--approvals es del servidor de la app, no del de una extensión");
+        return ExitCode::from(EXIT_USAGE);
+    }
 
+    let send = |command: &str, payload: Value| {
+        let response = send_waiting(command, payload).map_err(|e| e.message)?;
+        if response.ok {
+            Ok(response.data.unwrap_or(Value::Null))
+        } else {
+            Err(response.error.unwrap_or_else(|| "la app rechazó el pedido".into()))
+        }
+    };
     let stdin = std::io::stdin();
-    let result = controlcode_lib::ipc::mcp::serve(
-        &context,
-        &prefix,
-        stdin.lock(),
-        std::io::stdout(),
-        |command, payload| {
-            let response = send_waiting(command, payload).map_err(|e| e.message)?;
-            if response.ok {
-                Ok(response.data.unwrap_or(Value::Null))
-            } else {
-                Err(response.error.unwrap_or_else(|| "la app rechazó el pedido".into()))
-            }
-        },
-    );
+    let result = match &extension {
+        Some(extension) => {
+            controlcode_lib::ipc::mcp::serve_extension(&context, extension, stdin.lock(), std::io::stdout(), send)
+        }
+        None => controlcode_lib::ipc::mcp::serve(&context, &prefix, stdin.lock(), std::io::stdout(), send),
+    };
 
     match result {
         Ok(()) => ExitCode::from(EXIT_OK),

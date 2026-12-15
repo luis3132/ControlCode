@@ -38,6 +38,8 @@ interface ActivityBase {
   Icon: React.ComponentType<{ className?: string }>;
   /** La barra donde aparece si la persona no la movió. */
   zone: Zone;
+  /** Un atajo: no está en ninguna barra hasta que la persona lo fije (ver `model.ts`). */
+  optional?: boolean;
   /** Un hook: se llama en cada dibujo del botón. */
   useBadge?: (ctx: ActivityContext) => ActivityBadge | null;
 }

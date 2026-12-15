@@ -1,10 +1,13 @@
 import { BoxIcon, ClockIcon, CloudIcon, DocumentIcon, FolderIcon, GearIcon, NetworkIcon, SearchIcon, UserIcon } from "neogestify-ui-components";
+import { useEffect } from "react";
 import { useTranslation } from "react-i18next";
 
 import { registerActivity, type Activity, type ActivityContext } from "@/app/activities/registry";
-import { BranchIcon, ProcessIcon, PullRequestIcon } from "@/app/icons";
+import { BranchIcon, ProblemsIcon, ProcessIcon, PullRequestIcon, PuzzleIcon } from "@/app/icons";
 import { useUiStore } from "@/app/uiStore";
 import { FilesView } from "@/features/explorer/FilesView";
+import { ProblemsPanel } from "@/features/lsp/ProblemsPanel";
+import { countIn, useLspStore } from "@/features/lsp/store";
 import { useRunningHere } from "@/features/processes/ProcessIndicator";
 import { useRunsStore } from "@/features/runs/store";
 import { ScmPanel } from "@/features/scm/ScmPanel";
@@ -35,6 +38,19 @@ function useRunningProcesses() {
   return { count, label: t("rail.processesRunning", { count }) };
 }
 
+/** Los errores de los servidores de lenguaje en la carpeta del agente activo. El botón está
+ *  siempre, así que es también quien se pone al día al cambiar de carpeta. */
+function useProblems({ cwd }: ActivityContext) {
+  const { t } = useTranslation();
+  const load = useLspStore((s) => s.load);
+  useEffect(() => {
+    if (cwd) void load(cwd);
+  }, [cwd, load]);
+  const errors = useLspStore((s) => countIn(s.diagnostics, cwd, "error"));
+  const warnings = useLspStore((s) => countIn(s.diagnostics, cwd, "warning"));
+  return { count: errors, label: t("problems.summary", { errors, warnings }) };
+}
+
 function Files({ cwd, repo }: ActivityContext) {
   return <FilesView cwd={cwd} repo={repo} title={repo?.branch ?? (cwd ? baseName(cwd) : "")} />;
 }
@@ -50,6 +66,7 @@ const CORE: Activity[] = [
   { id: "core.forge", zone: "left", title: "sidebar.forge", Icon: PullRequestIcon, kind: "page", path: "/forge" },
   { id: "core.skills", zone: "left", title: "sidebar.skills", Icon: BoxIcon, kind: "page", path: "/skills" },
   { id: "core.marketplace", zone: "left", title: "sidebar.marketplace", Icon: CloudIcon, kind: "page", path: "/marketplace" },
+  { id: "core.extensions", zone: "left", title: "sidebar.extensions", Icon: PuzzleIcon, kind: "page", path: "/extensions" },
   // Cuentas es su propia pantalla, no un atajo a una sección de Configuración: es lo que va a
   // ir creciendo a medida que se sumen servicios que pidan iniciar sesión.
   {
@@ -67,6 +84,7 @@ const CORE: Activity[] = [
     id: "core.scm", zone: "right", title: "explorer.tab.changes", Icon: BranchIcon, kind: "panel", Panel: ScmPanel,
     useBadge: ({ repo }) => ({ count: repo?.changedCount ?? 0, variant: "warning" }),
   },
+  { id: "core.problems", zone: "right", title: "problems.title", Icon: ProblemsIcon, kind: "panel", Panel: ProblemsPanel, useBadge: useProblems },
 ];
 
 for (const activity of CORE) registerActivity(activity);

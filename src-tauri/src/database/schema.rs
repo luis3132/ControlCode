@@ -16,7 +16,7 @@ use rusqlite::{Connection, Result as SqlResult};
 
 /// Versión de schema que espera ESTA build. Se guarda en `PRAGMA user_version`, así que
 /// la base sabe sola en qué versión está en vez de deducirlo probando columnas.
-const SCHEMA_VERSION: i32 = 18;
+const SCHEMA_VERSION: i32 = 19;
 
 fn user_version(conn: &Connection) -> SqlResult<i32> {
     conn.query_row("PRAGMA user_version", [], |r| r.get(0))
@@ -398,6 +398,33 @@ pub(crate) fn migrate(conn: &Connection) -> SqlResult<()> {
          CREATE TABLE IF NOT EXISTS git_repo_accounts (
              root       TEXT PRIMARY KEY,
              account_id TEXT NOT NULL REFERENCES git_accounts(id) ON DELETE CASCADE
+         );
+
+         -- v19 — Extensiones (ver `extensions`). Solo dónde está cada una: qué aporta se lee
+         -- de su `extension.json` cada vez, que puede cambiar mientras alguien la escribe.
+         CREATE TABLE IF NOT EXISTS extensions (
+             id         TEXT PRIMARY KEY,
+             path       TEXT NOT NULL,
+             created_at INTEGER NOT NULL
+         );
+
+         -- En qué workspaces está activa cada una. `workspace` es la carpeta, o '*' para
+         -- todas; la fila de una carpeta le gana a la de todas. Sin fila, apagada.
+         CREATE TABLE IF NOT EXISTS extension_workspaces (
+             extension_id TEXT NOT NULL REFERENCES extensions(id) ON DELETE CASCADE,
+             workspace    TEXT NOT NULL,
+             enabled      INTEGER NOT NULL,
+             PRIMARY KEY (extension_id, workspace)
+         );
+
+         -- Lo que guarda cada extensión con `host/storage.*`. `workspace` vacío = global. Sin
+         -- FK a propósito: sacar una extensión y volver a ponerla no le borra sus datos.
+         CREATE TABLE IF NOT EXISTS extension_storage (
+             extension_id TEXT NOT NULL,
+             workspace    TEXT NOT NULL DEFAULT '',
+             key          TEXT NOT NULL,
+             value        TEXT NOT NULL,
+             PRIMARY KEY (extension_id, workspace, key)
          );
 
          -- Comandos de pre-lanzamiento guardados ('entorno conda' → 'conda activate ml').

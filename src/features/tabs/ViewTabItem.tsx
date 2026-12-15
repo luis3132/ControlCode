@@ -1,13 +1,13 @@
 import { useTranslation } from "react-i18next";
 import { Button, DocumentIcon } from "neogestify-ui-components";
 
-import { BranchIcon, GlobeIcon, IphoneIcon, PhoneIcon } from "@/app/icons";
+import { BranchIcon, GlobeIcon, IphoneIcon, PhoneIcon, PuzzleIcon } from "@/app/icons";
 import type { AgentPaint } from "@/features/browser/agentPaint";
 import { activeMark, TAB_ACTIVE, TAB_IDLE, TAB_SHELL } from "@/features/tabs/tabStyle";
 
 import type { ViewTab } from "./viewTabs";
 
-const ICON = { file: DocumentIcon, diff: BranchIcon, browser: GlobeIcon, android: PhoneIcon, ios: IphoneIcon } as const;
+const ICON = { file: DocumentIcon, diff: BranchIcon, browser: GlobeIcon, android: PhoneIcon, ios: IphoneIcon, extension: PuzzleIcon } as const;
 
 /**
  * Una tab de archivo, diff o navegador en la barra de arriba.
@@ -55,7 +55,7 @@ export function ViewTabItem({
       onDoubleClick={onPin}
       // Click del medio cierra, como en cualquier navegador o editor.
       onAuxClick={(e) => { if (e.button === 1) { e.preventDefault(); onClose(); } }}
-      title={paintHint ?? (view.kind === "browser" ? view.url || title : view.kind === "android" || view.kind === "ios" ? title : view.kind === "file" ? view.path : `${view.root}/${view.path}`)}
+      title={paintHint ?? (view.kind === "browser" ? view.url || title : view.kind === "android" || view.kind === "ios" || view.kind === "extension" ? title : view.kind === "file" ? view.path : `${view.root}/${view.path}`)}
       className={`${TAB_SHELL} max-w-52 min-w-24 ${className}
         ${paint && !isActive ? paint.tint : ""}
         ${isActive ? TAB_ACTIVE : TAB_IDLE}`}
