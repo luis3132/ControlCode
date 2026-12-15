@@ -7,6 +7,8 @@ import type { ChatEnvelope, ChatEvent, PermissionMode } from "./types";
 
 export interface ChatTurn {
   tabId: string;
+  /** Qué CLI corre el turno. */
+  agentId: string;
   cwd: string;
   sessionId: string;
   /** `true` = continuar la sesión; `false` = crearla con ese id. */
@@ -52,15 +54,15 @@ export const agentWords = (agentId: string) => invoke<string[]>("agent_words", {
 export const agentEfforts = (agentId: string) => invoke<string[]>("agent_efforts", { agentId });
 /** Los modelos que se conocen: el catálogo de la CLI instalada y los que usaron las
  *  sesiones recientes de esta cuenta (ver `chat/models.rs`). */
-export const chatModels = (accountId: string | null) =>
-  invoke<{ id: string; name: string | null }[]>("chat_models", { accountId });
+export const chatModels = (accountId: string | null, agentId = "claude-code") =>
+  invoke<{ id: string; name: string | null }[]>("chat_models", { accountId, agentId });
 
 /** Con qué modelo y esfuerzo viene corriendo la sesión, según su archivo. */
 export const chatSessionSettings = (cwd: string, sessionId: string, accountId: string | null) =>
   invoke<{ model: string | null; effort: string | null }>("chat_session_settings", { cwd, sessionId, accountId });
 
-export const chatTranscript = (cwd: string, sessionId: string, accountId: string | null) =>
-  invoke<ChatEvent[]>("chat_transcript", { cwd, sessionId, accountId });
+export const chatTranscript = (cwd: string, sessionId: string, accountId: string | null, agentId = "claude-code") =>
+  invoke<ChatEvent[]>("chat_transcript", { cwd, sessionId, accountId, agentId });
 
 export const onChatEvent = (tabId: string, handler: (e: ChatEnvelope) => void) =>
   listen<ChatEnvelope>(`chat-event-${tabId}`, (e) => handler(e.payload));

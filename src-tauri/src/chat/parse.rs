@@ -405,7 +405,7 @@ fn result_content(content: Option<&Value>) -> (String, usize, bool) {
 }
 
 /// Las primeras `max` letras, sin partir un carácter.
-fn clip(s: &str, max: usize) -> (String, bool) {
+pub(crate) fn clip(s: &str, max: usize) -> (String, bool) {
     match s.char_indices().nth(max) {
         Some((at, _)) => (s[..at].to_string(), true),
         None => (s.to_string(), false),

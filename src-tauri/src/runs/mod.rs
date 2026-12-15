@@ -10,7 +10,7 @@
 //! tabs interactivas y no se toca — acá no hace falta comprimir nada.
 
 pub(crate) mod activity;
-mod adapters;
+pub(crate) mod adapters;
 mod agents;
 mod broker;
 mod context;

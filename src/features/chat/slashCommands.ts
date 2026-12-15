@@ -25,10 +25,15 @@ async function ask(tab: Tab): Promise<SlashCommand[]> {
   return chatCommands(tab.cwd, env, prelaunch);
 }
 
-export function useDescribedCommands(tab: Tab): SlashCommand[] {
+/** `enabled = false`: la CLI no sabe describir sus comandos (solo Claude Code sabe). */
+export function useDescribedCommands(tab: Tab, enabled = true): SlashCommand[] {
   const key = keyOf(tab);
-  const [list, setList] = useState<SlashCommand[]>(() => loadCommandList(key));
+  const [list, setList] = useState<SlashCommand[]>(() => (enabled ? loadCommandList(key) : []));
   useEffect(() => {
+    if (!enabled) {
+      setList([]);
+      return;
+    }
     setList(loadCommandList(key));
     let pending = asked.get(key);
     if (!pending) {
@@ -48,6 +53,6 @@ export function useDescribedCommands(tab: Tab): SlashCommand[] {
     return () => { stale = true; };
     // `tab` entra por su clave: otro objeto con la misma carpeta y cuenta es la misma lista.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key]);
+  }, [key, enabled]);
   return list;
 }

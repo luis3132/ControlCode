@@ -10,6 +10,7 @@ import { dropText } from "@/features/explorer/paths";
 import type { Tab } from "@/features/tabs/types";
 
 import { registerComposer } from "./bridge";
+import { chatCaps } from "./harness";
 import { agentEfforts, chatModels } from "./ipc";
 
 import {
@@ -125,11 +126,15 @@ export function Composer({ tab, isActive }: { tab: Tab; isActive: boolean }) {
   // Los comandos los dice la CLI: descritos (su pedido `initialize`) y por nombre en el
   // `init` de cada turno, que es además quien avisa cuáles son solo de su consola. Antes
   // del primer turno, los que se vieron en esta carpeta.
-  const described = useDescribedCommands(tab);
+  const caps = chatCaps(tab.agentId);
+  const described = useDescribedCommands(tab, caps.commands);
   const commands = useMemo<CommandSet>(() => {
+    // Las demás CLIs no dicen sus comandos: el menú tiene los de la app, y lo demás que
+    // empiece con `/` se le manda tal cual.
+    if (!caps.commands) return { known: mergeCommands([], []), terminal: [] };
     const seen = c.info ? { slash: c.info.slashCommands, terminal: c.info.terminalCommands } : loadCommands(tab.cwd);
     return { known: mergeCommands(described, seen.slash), terminal: seen.terminal };
-  }, [c.info, tab.cwd, described]);
+  }, [c.info, tab.cwd, described, caps.commands]);
 
   const query = slashQuery(c.draft);
   const menu = useMemo(() => (query === null ? [] : slashMenu(query, commands)), [query, commands]);
@@ -296,11 +301,11 @@ export function Composer({ tab, isActive }: { tab: Tab; isActive: boolean }) {
   const [known, setKnown] = useState<{ id: string; name: string | null }[]>([]);
   useEffect(() => {
     let stale = false;
-    chatModels(tab.accountId ?? null)
+    chatModels(tab.accountId ?? null, tab.agentId)
       .then((list) => { if (!stale) setKnown(list); })
       .catch(console.error);
     return () => { stale = true; };
-  }, [tab.accountId]);
+  }, [tab.accountId, tab.agentId]);
   const models = useMemo(
     () => modelChoices(known, loadSeenModels(tab.cwd)),
     // `c.info`: al llegar el `init` puede haber aparecido un modelo nuevo en la lista.
@@ -523,14 +528,14 @@ export function Composer({ tab, isActive }: { tab: Tab; isActive: boolean }) {
                 </Button>
               } />
             )}
-            <Dropdown open={modeOpen} onOpenChange={setModeOpen} items={modeItems} placement="top-start" minWidth={320}
+            {caps.modes && <Dropdown open={modeOpen} onOpenChange={setModeOpen} items={modeItems} placement="top-start" minWidth={320}
               aria-label={t("chat.mode.label")}
               trigger={
                 <Button variant="custom" className={`${chip} max-w-44 ${MODE_TONE[c.mode]}`}>
                   <span className="truncate">{t(`chat.mode.${c.mode}`)}</span>
                   <ChevronDownIcon className="w-3 h-3 opacity-50" />
                 </Button>
-              } />
+              } />}
             {/* Compactar y empezar de nuevo son de una vez cada muchas: ocupando lugar fijo
                 le ganaban el espacio al modelo y al modo, que son los que se miran siempre. */}
             <Dropdown open={moreOpen} onOpenChange={setMoreOpen} items={moreItems} placement="top-start"

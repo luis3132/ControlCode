@@ -15,6 +15,7 @@ import type { Tab } from "@/features/tabs/types";
 
 import { ChatItems } from "./ChatItems";
 import { ChatCwd } from "./ToolCard";
+import { chatCaps } from "./harness";
 import { agentWords, chatDefaults, chatModels, type ChatDefaults } from "./ipc";
 import { useWorkingWords } from "./workingWords";
 import { modelChoices, modelShownAs } from "./message";
@@ -254,23 +255,27 @@ function StartBanner({ tab, model, effort }: { tab: Tab; model: string | null; e
   // Lo que la propia TUI tiene configurado, para no decir "predeterminado" cuando se puede
   // decir cuál. Es su `settings.json`, la misma fuente que ella lee al arrancar.
   const [defaults, setDefaults] = useState<ChatDefaults | null>(null);
+  const isClaude = chatCaps(tab.agentId).sessionSettings;
   useEffect(() => {
+    // El `settings.json` es de Claude Code: las demás tienen su propia configuración, que
+    // no se lee acá, y su banner dice "predeterminado".
+    if (!isClaude) return;
     let stale = false;
     chatDefaults(tab.cwd, tab.accountId ?? null)
       .then((d) => { if (!stale) setDefaults(d); })
       .catch(console.error);
     return () => { stale = true; };
-  }, [tab.cwd, tab.accountId]);
+  }, [tab.cwd, tab.accountId, isClaude]);
 
   // La versión, no el alias: `opus` en la configuración dice "Opus 5.5" acá.
   const [known, setKnown] = useState<{ id: string; name: string | null }[]>([]);
   useEffect(() => {
     let stale = false;
-    chatModels(tab.accountId ?? null)
+    chatModels(tab.accountId ?? null, tab.agentId)
       .then((list) => { if (!stale) setKnown(list); })
       .catch(console.error);
     return () => { stale = true; };
-  }, [tab.accountId]);
+  }, [tab.accountId, tab.agentId]);
   const shownModel = model ?? defaults?.model ?? null;
   const shownEffort = effort ?? defaults?.effort ?? null;
   const specs = [
@@ -288,8 +293,8 @@ function StartBanner({ tab, model, effort }: { tab: Tab; model: string | null; e
     <div className="flex items-start gap-4 pt-1 pb-10">
       {/* El naranja de Claude Code, el mismo con el que se dibuja en su propia consola. El
           icono es el único lugar donde la marca del agente tiene sentido: el resto de la
-          pantalla es de la app. */}
-      <Icon className="w-11 h-11 shrink-0 text-[#d97757]" />
+          pantalla es de la app. Las demás, con el color del texto. */}
+      <Icon className={`w-11 h-11 shrink-0 ${isClaude ? "text-[#d97757]" : "text-gray-700 dark:text-white/80"}`} />
       <div className="flex flex-col gap-0.5 min-w-0">
         <span className="flex items-baseline gap-2 min-w-0">
           <span className="text-[14px] font-bold text-gray-900 dark:text-white">{tab.agentLabel}</span>
@@ -302,6 +307,13 @@ function StartBanner({ tab, model, effort }: { tab: Tab; model: string | null; e
         <span className="text-[12.5px] text-gray-500 dark:text-white/45">{specs.join(" · ")}</span>
         <span className="font-mono text-[11.5px] text-gray-400 dark:text-white/30 break-all">{shortCwd(tab.cwd)}</span>
         <span className="mt-2 text-[12px] text-gray-400 dark:text-white/35">{t("chat.empty.body")}</span>
+        {!chatCaps(tab.agentId).approvals && (
+          // Sin puente de permisos no hay tarjetas que aprobar: que se sepa antes de
+          // mandar algo, no cuando ya corrió.
+          <span className="mt-1 text-[12px] text-amber-700/80 dark:text-amber-300/70">
+            {t(chatCaps(tab.agentId).modes ? "chat.banner.noApprovals" : "chat.banner.autoApprove", { agent: tab.agentLabel })}
+          </span>
+        )}
       </div>
     </div>
   );

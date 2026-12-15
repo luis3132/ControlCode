@@ -17,6 +17,7 @@ import { awaitSkillSetup } from "@/features/skills/pendingSkillSetup";
 import { useTabsStore } from "@/features/tabs/store";
 import type { Tab } from "@/features/tabs/types";
 
+import { chatCaps } from "./harness";
 import { chatDefaults, chatRunning, chatSend, chatSessionSettings, chatStop, chatTranscript } from "./ipc";
 import { buildContent, parseSlash } from "./message";
 import { loadEffort, loadMode, loadModel, rememberModel, saveCommands, saveContextWindow, saveEffort, saveMode, saveModel } from "./prefs";
@@ -155,10 +156,14 @@ export const useChatStore = create<ChatStore>((set, get) => {
       // El esfuerzo va SIEMPRE explícito: `claude -p` no lee el `effortLevel` de la
       // configuración ni hereda el de la sesión, y sin el flag cada turno corría en
       // `medium` mientras el chat mostraba otro.
-      const effort = current.effort ?? (await chatDefaults(tab.cwd, tab.accountId ?? null).catch(() => null))?.effort ?? null;
+      const caps = chatCaps(tab.agentId);
+      const effort = caps.sessionSettings
+        ? current.effort ?? (await chatDefaults(tab.cwd, tab.accountId ?? null).catch(() => null))?.effort ?? null
+        : current.effort;
 
       await chatSend({
         tabId,
+        agentId: tab.agentId,
         cwd: tab.cwd,
         sessionId,
         resume: !!known,
@@ -171,7 +176,7 @@ export const useChatStore = create<ChatStore>((set, get) => {
       });
       patch(tabId, () => ({ starting: false, running: true }));
     } catch (e) {
-      fail(i18n.t("chat.launchError", { error: e }));
+      fail(i18n.t("chat.launchError", { error: e, agent: tabOf(tabId)?.agentLabel ?? "Claude Code" }));
     }
   };
 
@@ -250,13 +255,13 @@ export const useChatStore = create<ChatStore>((set, get) => {
       if (cur.loaded && !force) return;
       const [events, running, settings] = await Promise.all([
         tab.sessionId
-          ? chatTranscript(tab.cwd, tab.sessionId, tab.accountId ?? null).catch((e) => {
+          ? chatTranscript(tab.cwd, tab.sessionId, tab.accountId ?? null, tab.agentId).catch((e) => {
               console.error(e);
               return [];
             })
           : Promise.resolve([]),
         chatRunning(tab.id).catch(() => false),
-        tab.sessionId
+        tab.sessionId && chatCaps(tab.agentId).sessionSettings
           ? chatSessionSettings(tab.cwd, tab.sessionId, tab.accountId ?? null).catch(() => null)
           : Promise.resolve(null),
       ]);
@@ -301,7 +306,9 @@ export const useChatStore = create<ChatStore>((set, get) => {
           if (e.sessionId && tab && tab.sessionId !== e.sessionId) {
             useTabsStore.getState().setSessionId(tabId, e.sessionId);
           }
-          if (tab) saveCommands(tab.cwd, e.slashCommands, e.terminalCommands);
+          // Solo Claude Code dice sus comandos; el `init` de las demás viene sin lista, y
+          // guardarla vacía borraría la de Claude Code en la misma carpeta.
+          if (tab && chatCaps(tab.agentId).commands) saveCommands(tab.cwd, e.slashCommands, e.terminalCommands);
         }
         patch(tabId, (c) => ({
           chat: reduceAll(c.chat, env.events),
@@ -380,6 +387,10 @@ export const useChatStore = create<ChatStore>((set, get) => {
       const c = get().get(tabId);
       // Sin conversación no hay nada "al margen" de qué preguntar: sería un chat nuevo, y
       // para eso está el input de siempre.
+      if (tab && !chatCaps(tab.agentId).side) {
+        get().notice(tabId, "info", i18n.t("chat.btw.unsupported", { agent: tab.agentLabel }));
+        return;
+      }
       if (!tab || !tab.sessionId) {
         get().notice(tabId, "info", i18n.t("chat.btw.needsSession"));
         return;
@@ -401,6 +412,7 @@ export const useChatStore = create<ChatStore>((set, get) => {
           const env = tab.accountId ? await accountEnv(tab.accountId) : {};
           await chatSend({
             tabId,
+            agentId: tab.agentId,
             cwd: tab.cwd,
             sessionId: tab.sessionId!,
             resume: true,
@@ -413,7 +425,7 @@ export const useChatStore = create<ChatStore>((set, get) => {
             prelaunch: [],
           });
         } catch (e) {
-          patch(tabId, (cur) => ({ chat: endSide(cur.chat, i18n.t("chat.launchError", { error: e })) }));
+          patch(tabId, (cur) => ({ chat: endSide(cur.chat, i18n.t("chat.launchError", { error: e, agent: tab.agentLabel })) }));
         }
       })();
     },
