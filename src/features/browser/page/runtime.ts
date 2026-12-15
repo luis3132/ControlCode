@@ -34,7 +34,7 @@ import {
   pauseStoragePoll,
 } from "./siteState";
 import { isTouch, sendTouch, setTouch } from "./touch";
-import { CORS_HEADER, CRED_HEADER, HEADERS_HEADER, corsMessage, routeRequest, type Routed } from "./route";
+import { CORS_HEADER, CRED_HEADER, HEADERS_HEADER, corsMessage, routerFor, type Routed } from "./route";
 import {
   displayHref, formatSnapshot, normalizeName, parseKeyCombo, parseTarget, type SnapshotNode,
 } from "./snapshotFormat";
@@ -73,7 +73,9 @@ declare global {
   /** El origen real de la página (`http://localhost:5173`): lo antepone el proxy al servir
    *  este script. Sin él (una versión vieja del proxy) no se reescribe nada. */
   const targetOrigin: string | null = (self as { __controlcode_target?: string }).__controlcode_target ?? null;
-  const route = (raw: string): Routed | null => routeRequest(raw, location.href, targetOrigin);
+  /** En una página nativa no hay proxy: nada se reescribe (ver `routerFor`). */
+  const router = routerFor(host.native, targetOrigin);
+  const route = (raw: string): Routed | null => router(raw, location.href);
 
   const doc = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 

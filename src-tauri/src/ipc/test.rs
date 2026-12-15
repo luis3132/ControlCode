@@ -1057,3 +1057,21 @@ fn gemini_recibe_el_servidor_sin_perder_los_settings_de_sistema() {
     assert!(!policy.contains("\"git_push\"") && !policy.contains("\"process_start\""));
     assert!(policy.contains("mcpName = \"controlcode\"") && policy.contains("decision = \"allow\""));
 }
+
+/// Un agente puede tener varias pestañas: cada tool del navegador acepta `tab` para decir
+/// en cuál, y `browser_tabs` las lista. Sin eso caía siempre en la última que usó.
+#[test]
+fn toda_tool_del_navegador_acepta_tab() {
+    use super::mcp::{annotations, auto_approved};
+    let listed = super::mcp::tools_for(&super::mcp::McpContext::Task("t".into()), "");
+    let browser: Vec<_> =
+        listed.iter().filter(|t| t["name"].as_str().is_some_and(|n| n.starts_with("browser_"))).collect();
+    assert!(browser.iter().any(|t| t["name"] == "browser_tabs"));
+    for tool in &browser {
+        assert_eq!(tool["inputSchema"]["properties"]["tab"]["type"], "integer", "{}", tool["name"]);
+    }
+    let navigate = browser.iter().find(|t| t["name"] == "browser_navigate").unwrap();
+    assert_eq!(navigate["inputSchema"]["properties"]["new_tab"]["type"], "boolean");
+    assert!(auto_approved("browser_tabs"));
+    assert_eq!(annotations("browser_tabs")["readOnlyHint"], json!(true));
+}

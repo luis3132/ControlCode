@@ -30,6 +30,7 @@ import { batchById, batchesFor, consumeMarks, newMarkId, pendingCount, type Sent
 import type { PageChannel } from "./pageChannel";
 import type { Site } from "./site";
 import { browserToolPrefix } from "./tabMcp";
+import { pickTab, tabHeader, tabNumber, tabsList } from "./agentTabs";
 import type { PageCommand, PickedElement, StorageArea } from "./protocol";
 import { clampViewport, presetById, VIEWPORT_PRESETS, type Viewport } from "./viewport";
 
@@ -158,6 +159,28 @@ async function hostFor(
   // Sin saber quién pide (un agente viejo, sin el dato), se sigue usando el de siempre.
   const browsers = owner && !ofUser ? inFolder.filter((v) => v.owner?.id === owner.id) : inFolder;
   const slot = slotFor(owner && !ofUser ? owner.id : "user", cwd);
+
+  // `tab` nombra una pestaña por su número entre las SUYAS (ver `agentTabs.ts`), también
+  // para `pick` y `marked`: "marcá en mi pestaña 2". Sin dueño, entre todas las de la carpeta.
+  const asked = num(request, "tab");
+  if (asked !== undefined) {
+    const mine = owner ? inFolder.filter((v) => v.owner?.id === owner.id) : inFolder;
+    const view = pickTab(mine, asked, askerPrefix(owner));
+    // Desde ahora es la actual: el próximo pedido sin `tab` sigue acá.
+    lastUsed.set(slotFor(owner ? owner.id : "user", cwd), view.id);
+    if (view.url) lastUrl.set(slotFor(owner ? owner.id : "user", cwd), view.url);
+    store.keepMounted(view.id);
+    return { host: await waitForHost(view.id, 10_000), opened: false };
+  }
+
+  // Una pestaña más, sin tocar las que ya tiene: es la que pasa a ser la actual.
+  if (request.op === "navigate" && bool(request, "new_tab")) {
+    const url = required(request, "url");
+    const id = store.openBrowser(cwd, url, { activate: false, owner: owner ?? undefined });
+    lastUsed.set(slot, id);
+    lastUrl.set(slot, url);
+    return { host: await waitForHost(id, 10_000), opened: true };
+  }
 
   if (browsers.length === 0) {
     // La tab del agente es suya y no se cierra sola; pero el usuario puede cerrarla, y
@@ -497,7 +520,7 @@ async function execute(
       if (!picked) {
         throw new Error("The user marked nothing: they cancelled with Escape, or the wait timed out.");
       }
-      return marksText(host, [picked], [], "", "pick", askerPrefix(owner));
+      return whereMarked(host.viewId, host.cwd, owner) + await marksText(host, [picked], [], "", "pick", askerPrefix(owner));
     }
     case "marked": {
       // Por id, que es lo que lleva el aviso: no hay forma de leer lo que le marcaron a
@@ -514,7 +537,7 @@ async function execute(
         }
         const text = await markedBatchText(host, batch, prefix);
         consumeMarks(batch.id);
-        return text;
+        return whereMarked(batch.viewId, host.cwd, owner) + text;
       }
       if (wanted) {
         throw new Error(
@@ -524,7 +547,7 @@ async function execute(
       const pending = host.marks();
       if (pending) {
         const text = await marksText(host, pending.picks, pending.captures, pending.note, undefined, prefix);
-        return `The user has this marked right now (still in their panel, not sent to anyone yet):\n\n${text}`;
+        return whereMarked(host.viewId, host.cwd, owner) + `The user has this marked right now (still in their panel, not sent to anyone yet):\n\n${text}`;
       }
       const others = pendingCount();
       throw new Error(
@@ -625,7 +648,74 @@ export async function runBrowserRequest(
   request: BrowserRequest,
   owner: ViewOwner | null = null
 ): Promise<string> {
+  if (request.op === "tabs") return tabsText(cwd, request, owner);
   const { host, opened } = await hostFor(cwd, request, owner);
+  // Con varias pestañas, toda respuesta (y todo error) dice en cuál pasó: la URL de DESPUÉS,
+  // que un `navigate` o un click pudo cambiar.
+  const ofUser = request.op === "pick" || request.op === "marked";
+  const header = () => (owner && !ofUser ? tabHeader(ownTabs(cwd, owner), host.viewId, host.currentUrl()) : "");
+  try {
+    const text = await runOn(host, request, opened, owner);
+    const head = header();
+    return head ? `${head}\n${text}` : text;
+  } catch (e) {
+    const head = header();
+    if (!head) throw e;
+    throw new Error(`${head}\n${e instanceof Error ? e.message : String(e)}`);
+  }
+}
+
+/**
+ * En qué pestaña marcó la persona, dicho al agente. Los refs de lo marcado solo sirven en
+ * ESA pestaña: si es suya pasa a ser la actual, así el próximo `browser_click` con uno de
+ * esos refs cae donde tiene que caer y no en la que usó último.
+ */
+function whereMarked(viewId: string, cwd: string, owner: ViewOwner | null): string {
+  if (!owner) return "";
+  const view = useViewTabsStore.getState().views.find((v) => v.id === viewId);
+  const url = view?.kind === "browser" && view.url ? ` (${view.url})` : "";
+  const mine = ownTabs(cwd, owner);
+  const n = tabNumber(mine, viewId);
+  if (n !== null) {
+    lastUsed.set(slotFor(owner.id, cwd), viewId);
+    const many = mine.length > 1 ? ` of ${mine.length}` : "";
+    return `[Marked in your tab ${n}${many}${url}. It is now your current tab, so the refs below work without passing \`tab\`.]\n\n`;
+  }
+  return `[Marked in a browser tab that is not yours${url}: the refs below belong to that tab and will not work in yours. `
+    + `To act on that page, open it in one of your tabs with ${askerPrefix(owner)}browser_navigate.]\n\n`;
+}
+
+/** Las pestañas de navegador de un agente en esa carpeta, en el orden de la barra. */
+function ownTabs(cwd: string, owner: ViewOwner): BrowserView[] {
+  return useViewTabsStore.getState().views.filter(
+    (v): v is BrowserView => v.kind === "browser" && sameFolder(v.cwd, cwd) && v.owner?.id === owner.id
+  );
+}
+
+/** `browser_tabs`: las suyas, con la actual marcada. Con `tab`, primero la hace la actual. */
+async function tabsText(cwd: string, request: BrowserRequest, owner: ViewOwner | null): Promise<string> {
+  if (num(request, "tab") !== undefined) await hostFor(cwd, request, owner);
+  const store = useViewTabsStore.getState();
+  const tabs = owner
+    ? ownTabs(cwd, owner)
+    : store.views.filter((v): v is BrowserView => v.kind === "browser" && sameFolder(v.cwd, cwd));
+  const remembered = lastUsed.get(slotFor(owner ? owner.id : "user", cwd));
+  const current = tabs.find((v) => v.id === remembered)?.id
+    ?? tabs.find((v) => v.id === store.activeViewId)?.id
+    ?? tabs[tabs.length - 1]?.id
+    ?? null;
+  return tabsList(tabs, current, (view) => {
+    const host = hosts.get(view.id);
+    return { viewport: host ? host.viewport() : view.viewport ?? null, touch: host ? host.touch() : view.touch };
+  }, askerPrefix(owner));
+}
+
+async function runOn(
+  host: BrowserHost,
+  request: BrowserRequest,
+  opened: boolean,
+  owner: ViewOwner | null
+): Promise<string> {
   if (request.op !== "navigate" && !host.currentUrl()) {
     throw new Error("Your browser tab in this project is blank. Open a page in it with browser_navigate and the project URL.");
   }
