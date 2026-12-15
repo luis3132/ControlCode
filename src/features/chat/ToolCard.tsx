@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { AnimateSpin, Button, CheckIcon, ChevronDownIcon, ChevronRightIcon, ErrorIcon, useTheme } from "neogestify-ui-components";
+import { AnimateSpin, Button, CheckIcon, ChevronDownIcon, ChevronRightIcon, useTheme } from "neogestify-ui-components";
 
 import { readFile } from "@/features/editor/ipc";
 import { highlightFile, type Span } from "@/features/editor/highlight";
@@ -10,6 +10,7 @@ import { PermissionCard } from "@/features/runs/PermissionCard";
 
 import { QuestionCard, questionsOf } from "./QuestionCard";
 import { PlanCard } from "./PlanCard";
+import { toolSummary, type ToolSummary } from "./toolSummary";
 import type { PendingApproval } from "@/features/runs/types";
 
 import type { ChatItem, ToolResult } from "./types";
@@ -53,21 +54,21 @@ export function ToolCard({ tool, running, approval, onDecide, focused, renderChi
   const expanded = open || approval !== null;
   const state = tool.result ? (tool.result.isError ? "error" : "ok") : running ? "running" : "cut";
 
+  const summary = expanded ? null : toolSummary(tool);
+
+  // Como Claude Code: una línea por herramienta (estado, qué hizo, cómo le fue) y, abierta,
+  // el detalle colgando de una línea a la izquierda. Solo lo que espera una decisión lleva
+  // marco: es lo único que pide atención.
   return (
-    <div className={`flex flex-col rounded-xl border overflow-hidden
-      ${approval
-        ? "border-amber-300/70 dark:border-amber-500/30"
-        : state === "error"
-          ? "border-red-300/60 dark:border-red-500/25"
-          : "border-gray-200/80 dark:border-white/[0.07]"}
-      bg-gray-50/70 dark:bg-white/[0.025]`}>
+    <div className={`flex flex-col min-w-0
+      ${approval ? "rounded-xl border border-amber-300/70 dark:border-amber-500/30 bg-amber-50/30 dark:bg-amber-500/[0.04]" : ""}`}>
       <Button variant="custom" onClick={() => setOpen((v) => !v)}
-        className="flex items-center gap-2 w-full px-3 h-9 text-left hover:bg-gray-100 dark:hover:bg-white/[0.045]">
+        className="group flex items-center gap-2 w-full px-1.5 h-7 rounded-md text-left hover:bg-gray-100/80 dark:hover:bg-white/[0.045]">
         <span className="w-3.5 h-3.5 shrink-0 flex items-center justify-center">
           {state === "running" && <AnimateSpin className="w-3 h-3 text-accent-500" />}
-          {state === "ok" && <CheckIcon className="w-3.5 h-3.5 text-emerald-500" />}
-          {state === "error" && <ErrorIcon className="w-3.5 h-3.5 text-red-500" />}
-          {state === "cut" && <span className="w-1.5 h-1.5 rounded-full bg-gray-400 dark:bg-white/30" />}
+          {state === "ok" && <span className="w-[7px] h-[7px] rounded-full bg-emerald-500" />}
+          {state === "error" && <span className="w-[7px] h-[7px] rounded-full bg-red-500" />}
+          {state === "cut" && <span className="w-[7px] h-[7px] rounded-full bg-gray-400 dark:bg-white/30" />}
         </span>
         <ToolTitle tool={tool} />
         {tool.children.length > 0 && (
@@ -75,6 +76,7 @@ export function ToolCard({ tool, running, approval, onDecide, focused, renderChi
             {t("chat.tool.steps", { count: tool.children.length })}
           </span>
         )}
+        {summary && <SummaryText summary={summary} error={state === "error"} />}
         <span className="flex-1" />
         {approval && (
           <span className="shrink-0 text-[10.5px] font-medium text-amber-700 dark:text-amber-300">
@@ -83,26 +85,53 @@ export function ToolCard({ tool, running, approval, onDecide, focused, renderChi
         )}
         {expanded
           ? <ChevronDownIcon className="w-3 h-3 shrink-0 text-gray-400" />
-          : <ChevronRightIcon className="w-3 h-3 shrink-0 text-gray-400" />}
+          : <ChevronRightIcon className="w-3 h-3 shrink-0 text-gray-400 opacity-0 group-hover:opacity-100" />}
       </Button>
 
       {expanded && (
-        <div className="flex flex-col gap-2 px-2.5 pb-2.5 pt-1 min-w-0">
+        <div className={`flex flex-col gap-2 min-w-0 ml-[13px] pl-3 pt-1 pb-1.5 border-l
+          ${state === "error" ? "border-red-300/70 dark:border-red-500/30" : "border-gray-200 dark:border-white/10"}
+          ${approval ? "mr-2" : ""}`}>
           <ToolBody tool={tool} renderChildren={renderChildren} />
-          {approval && (
-            <div className="-mx-3 -mb-2.5">
-              {approval.toolName === "AskUserQuestion"
-                ? <div className="mx-3 mb-2.5"><QuestionCard approval={approval} /></div>
-                : approval.toolName === "ExitPlanMode"
-                ? <PlanCard approval={approval} focused={focused} />
-                : <PermissionCard approval={approval} focused={focused} hidePreview
-                  onDecide={(allow, remember) => onDecide(approval, allow, remember)} />}
-            </div>
-          )}
+        </div>
+      )}
+      {approval && (
+        <div className="pt-1">
+          {approval.toolName === "AskUserQuestion"
+            ? <div className="mx-3 mb-2.5"><QuestionCard approval={approval} /></div>
+            : approval.toolName === "ExitPlanMode"
+            ? <PlanCard approval={approval} focused={focused} />
+            : <PermissionCard approval={approval} focused={focused} hidePreview
+              onDecide={(allow, remember) => onDecide(approval, allow, remember)} />}
         </div>
       )}
     </div>
   );
+}
+
+/** El "⎿ …" de Claude Code: cuántas líneas leyó, cuántos resultados, qué cambió. */
+function SummaryText({ summary, error }: { summary: ToolSummary; error: boolean }) {
+  const { t } = useTranslation();
+  const muted = `min-w-0 truncate text-[11px] ${error ? "text-red-600 dark:text-red-400" : "text-gray-400 dark:text-white/35"}`;
+  switch (summary.kind) {
+    case "diff":
+      return (
+        <span className="shrink-0 flex items-center gap-1.5 text-[11px] tabular-nums">
+          <span className="text-emerald-600 dark:text-emerald-400">+{summary.added}</span>
+          <span className="text-red-600 dark:text-red-400">−{summary.removed}</span>
+        </span>
+      );
+    case "lines":
+      return <span className={muted}>{t("chat.tool.summary.lines", { count: summary.count })}</span>;
+    case "results":
+      return <span className={muted}>{t("chat.tool.summary.results", { count: summary.count })}</span>;
+    case "tasks":
+      return <span className={muted}>{t("chat.tool.summary.tasks", { done: summary.done, count: summary.count })}</span>;
+    case "empty":
+      return <span className={muted}>{t("chat.tool.summary.empty")}</span>;
+    case "text":
+      return <span className={`${muted} font-mono`} title={summary.text}>{summary.text}</span>;
+  }
 }
 
 function ToolBody({ tool, renderChildren }: { tool: Tool; renderChildren: (items: ChatItem[]) => ReactNode }) {

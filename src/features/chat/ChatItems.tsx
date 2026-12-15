@@ -27,9 +27,25 @@ export function ChatItems({ items, ...rest }: ItemsProps) {
   // Qué archivos cambió cada turno, para el resumen debajo de su cierre. Va aparte del
   // `Item` para no romper su memo: este mapa se rehace con cada cambio de la lista.
   const changes = useMemo(() => changesByTurn(items), [items]);
+  // Las herramientas seguidas van juntas, una línea debajo de la otra como en Claude Code:
+  // con el espacio que separa dos mensajes, una tanda de lecturas parecía una lista suelta.
+  const groups: ChatItem[][] = [];
+  for (const item of items) {
+    const last = groups[groups.length - 1];
+    if (item.kind === "tool" && last?.[0]?.kind === "tool") last.push(item);
+    else groups.push([item]);
+  }
   return (
     <>
-      {items.map((item) => {
+      {groups.map((group) => {
+        const item = group[0]!;
+        if (group.length > 1) {
+          return (
+            <div key={item.id} className="flex flex-col gap-0.5 min-w-0">
+              {group.map((tool) => <Item key={tool.id} item={tool} {...rest} />)}
+            </div>
+          );
+        }
         const files = item.kind === "result" ? changes.get(item.id) : undefined;
         return (
           <Fragment key={item.id}>
