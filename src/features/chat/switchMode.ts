@@ -13,11 +13,12 @@ import { ptyKill } from "@/features/terminal/ipc";
 import { useTabsStore } from "@/features/tabs/store";
 import type { Tab } from "@/features/tabs/types";
 
+import { CHAT_AGENTS, chatCaps } from "./harness";
 import { chatRunning, chatStop } from "./ipc";
 import { useChatStore } from "./store";
 
-/** Las tabs que pueden cambiar de modo: el chat sabe hablar solo con Claude Code. */
-export const supportsHtmlMode = (agentId: string) => agentId === "claude-code";
+/** Las tabs que pueden cambiar de modo: las CLIs cuyo modo headless sabe leer el chat. */
+export const supportsHtmlMode = (agentId: string) => CHAT_AGENTS.includes(agentId);
 
 /** Lo que tarda la TUI en terminar de escribir su transcript después de que se la mata. */
 const SETTLE_MS = 400;
@@ -68,6 +69,7 @@ export async function switchToTerminal(tab: Tab): Promise<void> {
     mode: undefined,
     ptyId: null,
     restartNonce: (tab.restartNonce ?? 0) + 1,
-    launchArgs: [...(model ? ["--model", model] : []), ...(effort ? ["--effort", effort] : [])],
+    // `--model` lo entienden todas; `--effort`, solo Claude Code.
+    launchArgs: [...(model ? ["--model", model] : []), ...(effort && chatCaps(tab.agentId).sessionSettings ? ["--effort", effort] : [])],
   });
 }

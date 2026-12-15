@@ -110,13 +110,39 @@ fn recently_used(projects: &std::path::Path) -> Vec<String> {
     out
 }
 
+/// Una línea por modelo, `proveedor/modelo`, como los lista `opencode models`.
+pub fn opencode_model_list(text: &str) -> Vec<ModelInfo> {
+    text.lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && l.contains('/') && !l.contains(char::is_whitespace))
+        .map(|l| ModelInfo { id: l.to_string(), name: None })
+        .collect()
+}
+
 /// Los modelos de Claude Code que se conocen en esta máquina: el catálogo de la CLI
 /// instalada más los que usaron las sesiones recientes de esta cuenta.
 #[tauri::command]
 pub async fn chat_models(
     account_id: Option<String>,
+    agent_id: Option<String>,
     db: tauri::State<'_, crate::database::DbConnection>,
 ) -> Result<Vec<ModelInfo>, String> {
+    if let Some(agent) = agent_id.filter(|a| a != "claude-code") {
+        // OpenCode dice los suyos (`proveedor/modelo`); de las demás no hay lista que leer:
+        // el selector ofrece escribir uno.
+        if agent != "opencode" {
+            return Ok(Vec::new());
+        }
+        return tauri::async_runtime::spawn_blocking(|| {
+            let mut command = crate::util::program(crate::agents::agent_command("opencode").unwrap_or("opencode"));
+            command.arg("models").stdin(std::process::Stdio::null());
+            let out = crate::util::output_with_timeout(&mut command, std::time::Duration::from_secs(20))
+                .map_err(|e| e.to_string())?;
+            Ok(opencode_model_list(&String::from_utf8_lossy(&out.stdout)))
+        })
+        .await
+        .map_err(|e| e.to_string())?;
+    }
     lazy_static::lazy_static! {
         static ref CACHE: std::sync::Mutex<std::collections::HashMap<String, Vec<ModelInfo>>> =
             std::sync::Mutex::new(std::collections::HashMap::new());

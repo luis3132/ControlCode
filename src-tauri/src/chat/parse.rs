@@ -85,6 +85,10 @@ pub enum ChatEvent {
         tokens_out: Option<i64>,
         duration_ms: Option<i64>,
     },
+    /// Cuánto ocupa la conversación: lo que se mandó en la última llamada (caché incluida)
+    /// más lo que contestó, y el tamaño de la ventana del modelo si ya se sabe (lo dice el
+    /// cierre de cada turno). Es lo que muestra el medidor de contexto, como la TUI.
+    Context { used: Option<i64>, window: Option<i64> },
     /// La API falló y la CLI va a reintentar.
     Retry { attempt: Option<i64>, max_retries: Option<i64>, error: Option<String> },
 }
@@ -116,7 +120,13 @@ pub fn parse_value(v: &Value) -> Vec<ChatEvent> {
         Some("stream_event") => v.get("event").map(|e| stream_event(e, parent)).unwrap_or_default(),
         Some("assistant") => assistant(v, parent),
         Some("user") => user(v, parent),
-        Some("result") => vec![result(v)],
+        Some("result") => {
+            let mut events = vec![result(v)];
+            if let Some(window) = context_window(v) {
+                events.push(ChatEvent::Context { used: None, window: Some(window) });
+            }
+            events
+        }
         _ => Vec::new(),
     }
 }
@@ -194,10 +204,26 @@ fn stream_event(e: &Value, parent: Option<String>) -> Vec<ChatEvent> {
     }
 }
 
+/// El contexto que ocupa la conversación después de este mensaje del asistente. Solo el
+/// hilo principal: un subagente tiene su propio contexto.
+fn context_of(v: &Value, parent: &Option<String>) -> Option<ChatEvent> {
+    if parent.is_some() {
+        return None;
+    }
+    let usage = v.pointer("/message/usage")?;
+    let get = |k: &str| usage.get(k).and_then(Value::as_i64);
+    let parts = [get("input_tokens"), get("cache_creation_input_tokens"), get("cache_read_input_tokens"), get("output_tokens")];
+    // Un mensaje sintético (la salida de un comando local) trae todo en cero: no es
+    // contexto, y mostrarlo dejaría el medidor en 0 %.
+    let used: i64 = parts.iter().flatten().sum();
+    (used > 0).then_some(ChatEvent::Context { used: Some(used), window: None })
+}
+
 fn assistant(v: &Value, parent: Option<String>) -> Vec<ChatEvent> {
     let Some(content) = v.pointer("/message/content").and_then(Value::as_array) else {
         return Vec::new();
     };
+    let context = context_of(v, &parent);
     content
         .iter()
         .filter_map(|block| match block.get("type").and_then(Value::as_str) {
@@ -215,6 +241,7 @@ fn assistant(v: &Value, parent: Option<String>) -> Vec<ChatEvent> {
             }
             _ => None,
         })
+        .chain(context)
         .collect()
 }
 
@@ -378,11 +405,22 @@ fn result_content(content: Option<&Value>) -> (String, usize, bool) {
 }
 
 /// Las primeras `max` letras, sin partir un carácter.
-fn clip(s: &str, max: usize) -> (String, bool) {
+pub(crate) fn clip(s: &str, max: usize) -> (String, bool) {
     match s.char_indices().nth(max) {
         Some((at, _)) => (s[..at].to_string(), true),
         None => (s.to_string(), false),
     }
+}
+
+/// El tamaño de la ventana de contexto, del cierre del turno (`modelUsage.<modelo>.
+/// contextWindow`). Con varios modelos (un subagente con otro), el más grande: es el del
+/// hilo principal en la práctica, y quedarse corto daría un porcentaje alarmante de más.
+pub fn context_window(v: &Value) -> Option<i64> {
+    v.get("modelUsage")?
+        .as_object()?
+        .values()
+        .filter_map(|m| m.get("contextWindow").and_then(Value::as_i64))
+        .max()
 }
 
 fn result(v: &Value) -> ChatEvent {
@@ -502,4 +540,61 @@ fn model_from(text: &str) -> Option<String> {
 fn effort_from(text: &str) -> Option<String> {
     let word = text.split(|c: char| !c.is_ascii_alphanumeric()).find(|w| !w.is_empty())?.to_lowercase();
     super::session::is_effort(&word).then_some(word)
+}
+
+/// Un comando de `/` como lo describe la CLI instalada.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SlashCommand {
+    pub name: String,
+    /// La descripción corta del menú si la trae, si no la larga.
+    pub description: String,
+    /// `<optional custom summarization instructions>`. Vacío = no lleva argumentos.
+    pub argument_hint: String,
+    /// Otros nombres que la CLI acepta (`/reset` y `/new` son `/clear`).
+    pub aliases: Vec<String>,
+    /// De la CLI y no una skill o un comando del proyecto.
+    pub builtin: bool,
+}
+
+/// El pedido `initialize` del protocolo de control de `--input-format stream-json`: la CLI
+/// contesta con todos sus comandos, sin llamar al modelo.
+pub const INITIALIZE_ID: &str = "cc-commands";
+
+pub fn initialize_line() -> String {
+    serde_json::json!({ "type": "control_request", "request_id": INITIALIZE_ID, "request": { "subtype": "initialize" } })
+        .to_string()
+}
+
+/// Los comandos de la respuesta a `initialize_line`, o `None` si la línea no es esa
+/// respuesta. Se saltean los internos (`__…`), que la CLI no muestra en su menú.
+pub fn initialize_commands(line: &str) -> Option<Vec<SlashCommand>> {
+    let v: Value = serde_json::from_str(line).ok()?;
+    if v.get("type").and_then(Value::as_str) != Some("control_response") {
+        return None;
+    }
+    let response = v.get("response")?;
+    if response.get("request_id").and_then(Value::as_str) != Some(INITIALIZE_ID) {
+        return None;
+    }
+    let list = response.get("response")?.get("commands")?.as_array()?;
+    let text = |c: &Value, key: &str| c.get(key).and_then(Value::as_str).unwrap_or("").trim().to_string();
+    Some(
+        list.iter()
+            .filter_map(|c| {
+                let name = text(c, "name");
+                if name.is_empty() || name.starts_with("__") {
+                    return None;
+                }
+                let short = text(c, "menuDescription");
+                Some(SlashCommand {
+                    description: if short.is_empty() { text(c, "description") } else { short },
+                    argument_hint: text(c, "argumentHint"),
+                    aliases: strings(c, "aliases"),
+                    builtin: c.get("builtin").and_then(Value::as_bool).unwrap_or(false),
+                    name,
+                })
+            })
+            .collect(),
+    )
 }

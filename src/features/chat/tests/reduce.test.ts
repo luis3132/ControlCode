@@ -84,3 +84,14 @@ describe("reduceChat", () => {
     expect(tool.kind === "tool" && tool.result?.patch).toEqual(patch);
   });
 });
+
+describe("contexto", () => {
+  /// Lo usado llega con cada mensaje y la ventana con el cierre del turno: uno no borra al otro.
+  it("cada evento pisa solo lo que trae", () => {
+    let chat = reduceChat(emptyChat(), { kind: "context", used: 20_000, window: null });
+    chat = reduceChat(chat, { kind: "context", used: null, window: 1_000_000 });
+    expect(chat.context).toEqual({ used: 20_000, window: 1_000_000 });
+    chat = reduceChat(chat, { kind: "context", used: 25_000, window: null });
+    expect(chat.context).toEqual({ used: 25_000, window: 1_000_000 });
+  });
+});

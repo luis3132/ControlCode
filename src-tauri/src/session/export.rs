@@ -364,3 +364,34 @@ pub fn export_session_markdown(
     let markdown = session_markdown(history_id, db)?;
     std::fs::write(&dest_path, markdown).map_err(|e| e.to_string())
 }
+
+/// La conversación de una sesión de cualquier agente, por id exacto: los turnos de la
+/// persona y del agente, en orden, solo con su texto. Es lo que el chat muestra al abrir
+/// una sesión de una CLI que no es Claude Code (de esa lee todo, herramientas incluidas).
+///
+/// Nunca "la más reciente de la carpeta": mostrar otra conversación como si fuera la de la
+/// tab es peor que no mostrar ninguna.
+pub fn conversation(agent_id: &str, cwd: &str, session_id: &str, profile: Option<&Path>) -> Vec<(String, String)> {
+    use crate::agents::SessionSource;
+    use super::title::*;
+    let source = crate::agents::agent_def(agent_id).map_or(SessionSource::None, |d| d.sessions);
+    let turns = match source {
+        SessionSource::ProcessQuery => opencode_transcript(session_id, profile.and_then(Path::to_str)),
+        SessionSource::CodexRollouts => {
+            codex_session_file_by_id(session_id, profile).map(|p| extract_transcript(&p)).unwrap_or_default()
+        }
+        SessionSource::GeminiTmp => {
+            gemini_session_file_by_id(&gemini_home(), cwd, session_id).map(|p| extract_transcript(&p)).unwrap_or_default()
+        }
+        SessionSource::KimiSessions => kimi_session_dir_by_id(session_id)
+            .and_then(|d| kimi_wire_file(&d))
+            .map(|p| extract_transcript(&p))
+            .unwrap_or_default(),
+        _ => Vec::new(),
+    };
+    turns
+        .into_iter()
+        .filter(|t| !(agent_id == "codex" && codex_is_synthetic(&t.text)))
+        .map(|t| (t.role, t.text))
+        .collect()
+}

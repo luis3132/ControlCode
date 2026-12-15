@@ -2,10 +2,13 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 
+import type { SlashCommand } from "./message";
 import type { ChatEnvelope, ChatEvent, PermissionMode } from "./types";
 
 export interface ChatTurn {
   tabId: string;
+  /** Qué CLI corre el turno. */
+  agentId: string;
   cwd: string;
   sessionId: string;
   /** `true` = continuar la sesión; `false` = crearla con ese id. */
@@ -22,6 +25,10 @@ export interface ChatTurn {
 }
 
 export const chatSend = (turn: ChatTurn) => invoke<void>("chat_send", { turn });
+/** Los comandos de `/` de la CLI instalada, con su descripción (ver `chat_commands`). Lanza
+ *  la CLI un momento con la cuenta y los pasos previos de la tab; no llama al modelo. */
+export const chatCommands = (cwd: string, env: Record<string, string>, prelaunch: string[]) =>
+  invoke<SlashCommand[]>("chat_commands", { cwd, env, prelaunch });
 export const chatStop = (tabId: string, side = false) => invoke<boolean>("chat_stop", { tabId, side });
 export const chatRunning = (tabId: string) => invoke<boolean>("chat_running", { tabId });
 
@@ -47,15 +54,15 @@ export const agentWords = (agentId: string) => invoke<string[]>("agent_words", {
 export const agentEfforts = (agentId: string) => invoke<string[]>("agent_efforts", { agentId });
 /** Los modelos que se conocen: el catálogo de la CLI instalada y los que usaron las
  *  sesiones recientes de esta cuenta (ver `chat/models.rs`). */
-export const chatModels = (accountId: string | null) =>
-  invoke<{ id: string; name: string | null }[]>("chat_models", { accountId });
+export const chatModels = (accountId: string | null, agentId = "claude-code") =>
+  invoke<{ id: string; name: string | null }[]>("chat_models", { accountId, agentId });
 
 /** Con qué modelo y esfuerzo viene corriendo la sesión, según su archivo. */
 export const chatSessionSettings = (cwd: string, sessionId: string, accountId: string | null) =>
   invoke<{ model: string | null; effort: string | null }>("chat_session_settings", { cwd, sessionId, accountId });
 
-export const chatTranscript = (cwd: string, sessionId: string, accountId: string | null) =>
-  invoke<ChatEvent[]>("chat_transcript", { cwd, sessionId, accountId });
+export const chatTranscript = (cwd: string, sessionId: string, accountId: string | null, agentId = "claude-code") =>
+  invoke<ChatEvent[]>("chat_transcript", { cwd, sessionId, accountId, agentId });
 
 export const onChatEvent = (tabId: string, handler: (e: ChatEnvelope) => void) =>
   listen<ChatEnvelope>(`chat-event-${tabId}`, (e) => handler(e.payload));

@@ -256,3 +256,42 @@ pub async fn explorer_search(window: tauri::Window, query: SearchQuery) -> Resul
     .await
     .map_err(|e| e.to_string())?
 }
+
+/// Tope de rutas que se devuelven para las menciones con `@`: un monorepo enorme no puede
+/// mandar cien mil al webview por cada tecla.
+pub const MENTION_LIMIT: usize = 20_000;
+
+/// Los archivos y carpetas del proyecto, relativos a `root` y con `/` (las carpetas con una
+/// `/` al final), para sugerir menciones con `@` como Claude Code: respeta `.gitignore` y
+/// no entra a `.git` ni a `node_modules`. Ordenados, y a lo sumo `limit`.
+pub fn list_files(root: &std::path::Path, limit: usize) -> Vec<String> {
+    let walker = WalkBuilder::new(root)
+        .hidden(false)
+        .require_git(false)
+        .filter_entry(|e| !ALWAYS_SKIP.iter().any(|skip| e.file_name() == *skip))
+        .build();
+    let mut out = Vec::new();
+    for entry in walker.flatten() {
+        if entry.depth() == 0 {
+            continue;
+        }
+        let Ok(rel) = entry.path().strip_prefix(root) else { continue };
+        let mut rel = rel.to_string_lossy().replace('\\', "/");
+        if entry.file_type().is_some_and(|t| t.is_dir()) {
+            rel.push('/');
+        }
+        out.push(rel);
+        if out.len() >= limit {
+            break;
+        }
+    }
+    out.sort();
+    out
+}
+
+#[tauri::command]
+pub async fn explorer_list_files(root: String) -> Result<Vec<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || list_files(std::path::Path::new(&root), MENTION_LIMIT))
+        .await
+        .map_err(|e| e.to_string())
+}
