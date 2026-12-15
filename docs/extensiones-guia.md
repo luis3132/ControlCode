@@ -9,6 +9,8 @@ Guía de lo que ya funciona (fases 1, 2 y lenguajes del [plan](extensiones.md)).
 
 > **Una extensión con backend corre con los permisos del usuario.** Los `permissions` limitan lo que le pide a la app, no lo que hace su proceso por su cuenta. Instalá solo extensiones en las que confíes.
 
+Los agentes tienen la skill `controlcode-extensions`, que viene con la app: pediles "haceme una extensión que…" y saben el formato, el protocolo y cómo probarla.
+
 ## Probarla mientras la escribís
 
 ```sh
@@ -203,7 +205,8 @@ Cómo los maneja la app:
 - **Un servidor por (extensión, lenguaje, raíz)**, lanzado cuando se abre el primer archivo que le toca (o cuando un agente pregunta por el proyecto). Se apaga a los 10 minutos sin archivos abiertos, y con la app.
 - **El arranque no frena el editor.** `initialize` puede tardar minutos la primera vez (el lanzador descarga el servidor); lo que se escriba mientras tanto se le pasa apenas está listo. Lo que el servidor escriba en stderr mientras arranca se ve en el panel Problemas ("descargando rust-analyzer…").
 - **Si se cae, se relanza** con los archivos que tenía abiertos. Tres caídas en un minuto lo dejan en "falló" hasta reiniciar la extensión.
-- **La app no aplica cambios pedidos por el servidor** (`workspace/applyEdit`) ni avisa de archivos cambiados en disco (`didChangeWatchedFiles`): los agentes escriben todo el tiempo, así que conviene que el servidor vigile los archivos por su cuenta (`files.watcher: "server"` en rust-analyzer).
+- **Le avisa lo que cambia en disco** (`didChangeWatchedFiles`) según lo que el servidor registre: los agentes escriben archivos todo el tiempo sin pasar por el editor. Se ignoran `.git`, `node_modules`, `target` y parecidas.
+- **No aplica cambios pedidos por el servidor** (`workspace/applyEdit`), y todavía no hay renombrar ni code actions.
 
 Lo práctico es que `server` sea un lanzador chico (los ejemplos son Node sin dependencias): busca el servidor en el `PATH`, si no lo baja a `CONTROLCODE_EXT_DATA` la primera vez, y lo lanza con `stdio: "inherit"`, así no copia nada. Todo lo suyo va a stderr: stdout es el canal de LSP.
 

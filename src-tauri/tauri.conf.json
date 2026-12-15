@@ -38,7 +38,8 @@
     ],
     "resources": {
       "binaries": "binaries/",
-      "../skills/controlcode-orchestrator": "skills/controlcode-orchestrator/"
+      "../skills/controlcode-orchestrator": "skills/controlcode-orchestrator/",
+      "../skills/controlcode-extensions": "skills/controlcode-extensions/"
     },
     "linux": {
       "deb": {

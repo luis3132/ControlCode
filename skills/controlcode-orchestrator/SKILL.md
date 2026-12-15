@@ -1,7 +1,7 @@
 ---
 name: controlcode-orchestrator
 description: Everything Control Code gives you as an agent running inside it — its MCP tools (the project's browser, the user's Android phone or emulator, iOS simulators and iPhones on a Mac, managed subprocesses for dev servers and builds, the user's git account for push/PR/issues/CI, background agents, asking the user) and the `ccode` CLI (tabs, terminals, workspaces, skills). Use it whenever you need to run a server or a long build, test the app in the browser or on an Android or iOS device, push or open a PR, check CI, delegate work to other agents, ask the user something, or open, watch and talk to other tabs.
-version: 2.0.0
+version: 2.1.0
 categories: [orchestration, tooling]
 compatible_agents: [claude-code, gemini-cli, codex, opencode, kimi-code]
 license: MIT
@@ -756,9 +756,9 @@ ccode ext run <id>.<command>         # one of its commands, with --flags as argu
 
 - **New tools reach new tabs.** An agent gets its MCP servers when its tab starts: after
   enabling an extension, open a new tab for it (or tell the user to).
-- **Writing one:** see `docs/extensiones.md` and `examples/extensions/notes` in the Control
-  Code repo. While you edit it, the next call restarts its process by itself; read
-  `ccode ext logs` when a tool fails.
+- **Writing one:** use the `controlcode-extensions` skill (manifest, backend protocol,
+  views, language servers, templates). While you edit it, the next call restarts its
+  process by itself; read `ccode ext logs` when a tool fails.
 - Its tools are never approved by default: they run someone else's code.
 
 ## The fleet: background agents

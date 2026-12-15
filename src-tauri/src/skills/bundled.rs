@@ -1,7 +1,7 @@
 //! Skills que vienen con la app y se instalan solas al arrancar.
 //!
-//! Hoy es una sola: `controlcode-orchestrator`, la que le enseña a un agente externo a
-//! manejar la app por la CLI. Tenerla en el repo y pedirle al usuario que la instale a
+//! Hoy son dos: `controlcode-orchestrator`, la que le enseña a un agente externo a
+//! manejar la app por la CLI, y `controlcode-extensions`, cómo escribir una extensión. Tenerla en el repo y pedirle al usuario que la instale a
 //! mano desde el Marketplace no tenía sentido: es *nuestra*, la versión correcta es
 //! siempre la que trae el binario que está corriendo, y sin ella el modo orquestador
 //! (Fases 8 y 9) queda invisible.
@@ -29,7 +29,7 @@ use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Manager};
 
 /// Carpetas dentro de `skills/` del repo que se empaquetan con la app.
-pub(super) const BUNDLED: &[&str] = &["controlcode-orchestrator"];
+pub(super) const BUNDLED: &[&str] = &["controlcode-orchestrator", "controlcode-extensions"];
 
 /// Se guarda como si viniera de un repositorio llamado "Control Code": le da su propio
 /// bucket en el store (no se mezcla con las que el usuario instaló a mano) y hace que la
