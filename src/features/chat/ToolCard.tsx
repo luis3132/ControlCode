@@ -9,6 +9,7 @@ import { Markdown } from "@/shared/ui/Markdown";
 import { PermissionCard } from "@/features/runs/PermissionCard";
 
 import { QuestionCard, questionsOf } from "./QuestionCard";
+import { PlanCard } from "./PlanCard";
 import type { PendingApproval } from "@/features/runs/types";
 
 import type { ChatItem, ToolResult } from "./types";
@@ -31,7 +32,7 @@ const str = (input: Record<string, unknown> | null, key: string) =>
 
 /** Las que se abren solas: lo que cambia archivos se mira, lo demás se despliega si hace
  *  falta. */
-const OPEN_BY_DEFAULT = new Set(["Edit", "MultiEdit", "Write", "NotebookEdit", "TodoWrite"]);
+const OPEN_BY_DEFAULT = new Set(["Edit", "MultiEdit", "Write", "NotebookEdit", "TodoWrite", "ExitPlanMode"]);
 
 /**
  * Una herramienta que usó el agente: el encabezado (`Bash(cargo test)`) con su estado y,
@@ -92,6 +93,8 @@ export function ToolCard({ tool, running, approval, onDecide, focused, renderChi
             <div className="-mx-3 -mb-2.5">
               {approval.toolName === "AskUserQuestion"
                 ? <div className="mx-3 mb-2.5"><QuestionCard approval={approval} /></div>
+                : approval.toolName === "ExitPlanMode"
+                ? <PlanCard approval={approval} focused={focused} />
                 : <PermissionCard approval={approval} focused={focused} hidePreview
                   onDecide={(allow, remember) => onDecide(approval, allow, remember)} />}
             </div>
@@ -194,6 +197,20 @@ function ToolBody({ tool, renderChildren }: { tool: Tool; renderChildren: (items
             : <div className="min-w-0"><Markdown content={result.content} /></div>)}
         </>
       );
+    case "ExitPlanMode": {
+      // El plan como documento, como lo muestra Claude Code: es lo que se aprueba.
+      const plan = str(input, "plan");
+      return (
+        <>
+          {plan && (
+            <div className="min-w-0 px-3 py-2 rounded-lg bg-white dark:bg-black/20 border border-gray-200/80 dark:border-white/[0.07]">
+              <Markdown content={plan} />
+            </div>
+          )}
+          {result && <Result result={result} folded />}
+        </>
+      );
+    }
     case "AskUserQuestion": {
       // Mientras espera, las preguntas las muestra la tarjeta para contestarlas; acá queda
       // el registro de qué se preguntó y qué se respondió.
