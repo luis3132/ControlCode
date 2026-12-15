@@ -186,7 +186,7 @@ export function ChatView({ tab, isActive }: { tab: Tab; isActive: boolean }) {
           )}
 
           <ChatCwd.Provider value={tab.cwd}>
-            <ChatItems items={shown} running={busy} approvals={byTool} onDecide={decide} focused={isActive} />
+            <ChatItems items={shown} running={busy} approvals={byTool} onDecide={decide} focused={isActive} cwd={tab.cwd} />
           </ChatCwd.Provider>
 
           {loose.map((a) => (

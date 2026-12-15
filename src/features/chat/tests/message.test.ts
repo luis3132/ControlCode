@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  buildContent, mention, mergeCommands, nextMode, promptHistory, modelChoices, modelLabel, modelShownAs, parseSlash, slashAction, slashMenu, slashQuery,
+  buildContent, contextLevel, mention, mergeCommands, nextMode, promptHistory, modelChoices, modelLabel, modelShownAs, parseSlash, slashAction, slashMenu, slashQuery,
   type CommandSet, type SlashCommand,
 } from "../message";
 import type { ChatItem } from "../types";
@@ -163,5 +163,17 @@ describe("teclas como en Claude Code", () => {
       { kind: "user", id: 6, text: "", images: 1 },
     ];
     expect(promptHistory(items)).toEqual(["arreglá el login", "/compact", "otra vez"]);
+  });
+});
+
+describe("medidor de contexto", () => {
+  it("porcentaje de la ventana, ámbar al 70 % y rojo al 90 %", () => {
+    expect(contextLevel({ used: null, window: 1000 })).toBeNull();
+    expect(contextLevel({ used: 215_000, window: 1_000_000 })).toEqual({ percent: 22, tone: "calm" });
+    expect(contextLevel({ used: 140_000, window: 200_000 })).toEqual({ percent: 70, tone: "warn" });
+    expect(contextLevel({ used: 190_000, window: 200_000 })).toEqual({ percent: 95, tone: "full" });
+    expect(contextLevel({ used: 300_000, window: 200_000 })?.percent).toBe(100);
+    // Sin ventana todavía: solo los tokens.
+    expect(contextLevel({ used: 5000, window: null })).toEqual({ percent: null, tone: "calm" });
   });
 });

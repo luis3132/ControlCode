@@ -1,11 +1,14 @@
-import { memo, useState } from "react";
+import { Fragment, memo, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { AnimateSpin, Button, ChevronDownIcon, ChevronRightIcon } from "neogestify-ui-components";
 
 import { Markdown } from "@/shared/ui/Markdown";
 import type { PendingApproval } from "@/features/runs/types";
 
+import { useViewTabsStore } from "@/features/tabs/viewStore";
+
 import { ToolCard } from "./ToolCard";
+import { changesByTurn, type FileChange } from "./turnChanges";
 import type { ChatItem } from "./types";
 
 export interface ItemsProps {
@@ -15,14 +18,64 @@ export interface ItemsProps {
   approvals: Map<string, PendingApproval>;
   onDecide: (approval: PendingApproval, allow: boolean, remember: boolean) => void;
   focused: boolean;
+  /** La carpeta de la tab: los archivos del resumen de cada turno se abren desde ella. */
+  cwd?: string;
 }
 
 /** La conversación, una cosa debajo de la otra. También dibuja lo de un subagente. */
 export function ChatItems({ items, ...rest }: ItemsProps) {
+  // Qué archivos cambió cada turno, para el resumen debajo de su cierre. Va aparte del
+  // `Item` para no romper su memo: este mapa se rehace con cada cambio de la lista.
+  const changes = useMemo(() => changesByTurn(items), [items]);
   return (
     <>
-      {items.map((item) => <Item key={item.id} item={item} {...rest} />)}
+      {items.map((item) => {
+        const files = item.kind === "result" ? changes.get(item.id) : undefined;
+        return (
+          <Fragment key={item.id}>
+            <Item item={item} {...rest} />
+            {files && <TurnChanges files={files} cwd={rest.cwd} />}
+          </Fragment>
+        );
+      })}
     </>
+  );
+}
+
+/**
+ * Lo que cambió el turno, como el "N files changed" de Claude Code: cada archivo con las
+ * líneas que entraron y salieron, y un click para abrirlo.
+ */
+function TurnChanges({ files, cwd }: { files: FileChange[]; cwd?: string }) {
+  const { t } = useTranslation();
+  const [open, setOpen] = useState(files.length <= 4);
+  const added = files.reduce((n, f) => n + f.added, 0);
+  const removed = files.reduce((n, f) => n + f.removed, 0);
+  const shown = (path: string) => (cwd && path.startsWith(`${cwd.replace(/\/+$/, "")}/`) ? path.slice(cwd.replace(/\/+$/, "").length + 1) : path);
+  return (
+    <div className="self-start flex flex-col min-w-0 max-w-full rounded-lg border border-gray-200/80 dark:border-white/[0.07]
+      bg-gray-50/70 dark:bg-white/[0.025] text-[11.5px]">
+      <Button variant="custom" onClick={() => setOpen((v) => !v)}
+        className="flex items-center gap-2 px-2.5 h-7 text-left text-gray-600 dark:text-white/60 hover:bg-gray-100 dark:hover:bg-white/[0.045]">
+        {open ? <ChevronDownIcon className="w-3 h-3 text-gray-400" /> : <ChevronRightIcon className="w-3 h-3 text-gray-400" />}
+        <span>{t("chat.changes.title", { count: files.length })}</span>
+        <span className="tabular-nums text-emerald-600 dark:text-emerald-400">+{added}</span>
+        <span className="tabular-nums text-red-600 dark:text-red-400">−{removed}</span>
+      </Button>
+      {open && (
+        <div className="flex flex-col pb-1">
+          {files.map((f) => (
+            <Button key={f.path} variant="custom" title={f.path}
+              onClick={() => cwd && useViewTabsStore.getState().openFile(cwd, f.path)}
+              className="flex items-center gap-2 px-2.5 pl-7 h-6 min-w-0 text-left hover:bg-gray-100 dark:hover:bg-white/[0.045]">
+              <span className="min-w-0 truncate font-mono text-[11px] text-gray-700 dark:text-gray-200">{shown(f.path)}</span>
+              <span className="shrink-0 tabular-nums text-[10.5px] text-emerald-600 dark:text-emerald-400">+{f.added}</span>
+              <span className="shrink-0 tabular-nums text-[10.5px] text-red-600 dark:text-red-400">−{f.removed}</span>
+            </Button>
+          ))}
+        </div>
+      )}
+    </div>
   );
 }
 

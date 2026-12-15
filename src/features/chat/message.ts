@@ -232,3 +232,14 @@ export function promptHistory(items: ChatItem[]): string[] {
   }
   return out;
 }
+
+/** El medidor de contexto: qué porcentaje de la ventana se usa y cómo pintarlo. `null` si
+ *  todavía no hay nada que medir. Sin ventana conocida, solo los tokens. */
+export function contextLevel(use: { used: number | null; window: number | null }):
+  { percent: number | null; tone: "calm" | "warn" | "full" } | null {
+  if (!use.used) return null;
+  if (!use.window) return { percent: null, tone: "calm" };
+  const percent = Math.min(100, Math.round((use.used / use.window) * 100));
+  // Pasado el 70 % conviene pensar en compactar; pasado el 90 % la CLI está por hacerlo sola.
+  return { percent, tone: percent >= 90 ? "full" : percent >= 70 ? "warn" : "calm" };
+}

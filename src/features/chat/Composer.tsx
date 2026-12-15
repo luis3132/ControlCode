@@ -16,7 +16,8 @@ import {
   mergeCommands, modelChoices, nextMode, promptHistory, modelLabel, modelShownAs, slashAction, slashMenu, slashQuery, type BuiltinCommand,
   type CommandSet, type SlashEntry,
 } from "./message";
-import { loadCommands, loadSeenModels } from "./prefs";
+import { loadCommands, loadContextWindow, loadSeenModels } from "./prefs";
+import { ContextMeter } from "./ContextMeter";
 import { useDescribedCommands } from "./slashCommands";
 import { applyMention, mentionQuery, rankFiles, useProjectFiles } from "./fileMention";
 import { switchToTerminal } from "./switchMode";
@@ -58,6 +59,7 @@ export function Composer({ tab, isActive }: { tab: Tab; isActive: boolean }) {
     return {
       info: cur.chat.info, draft: cur.draft, effort: cur.effort, images: cur.images, mode: cur.mode,
       model: cur.model, queue: cur.queue, running: cur.running, starting: cur.starting,
+      context: cur.chat.context,
     };
   }));
   const store = useChatStore.getState();
@@ -540,6 +542,11 @@ export function Composer({ tab, isActive }: { tab: Tab; isActive: boolean }) {
               } />
 
             <span className="flex-1" />
+
+            <ContextMeter
+              use={{ used: c.context?.used ?? null, window: c.context?.window ?? loadContextWindow(c.info?.model ?? c.model) }}
+              onOpen={() => store.send(tabId, { text: "/context", images: [] })}
+            />
 
             <span className="hidden sm:flex items-center gap-1 mr-1 text-[10.5px] text-gray-400 dark:text-white/30">
               <Kbd>/</Kbd> {t("chat.hintCommands")}
