@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { corsMessage, routeRequest } from "../page/route";
+import { corsMessage, routeRequest, routerFor } from "../page/route";
 
 const page = "http://localhost:47567/app/index.html";
 const target = "http://localhost:5173";
@@ -32,6 +32,21 @@ describe("adónde va un pedido de la página", () => {
 
   it("sin el origen real (un proxy viejo), el propio servidor se trata como otro origen", () => {
     expect(routeRequest("http://localhost:5173/x", page, null)?.forwarded).toBe(true);
+  });
+
+  /// Issue #31: una página nativa corre en su origen real, sin proxy. Mandarle un pedido a
+  /// `<su origen>/__controlcode__/fwd` lo hacía llegar a su propio servidor de desarrollo.
+  it("en una página nativa no se reescribe nada", () => {
+    const native = routerFor(true, null);
+    const own = "http://localhost:5173/login";
+    expect(native("http://localhost:8090/api/auth/health", own)).toBeNull();
+    expect(native("https://api.ejemplo.com/v1", own)).toBeNull();
+    expect(native("/api/x", own)).toBeNull();
+  });
+
+  it("con el proxy, el enrutador es el de siempre", () => {
+    expect(routerFor(false, target)("http://localhost:8080/me", page)?.forwarded).toBe(true);
+    expect(routerFor(false, target)("/api/x", page)).toBeNull();
   });
 
   it("el mensaje de CORS se lee como el de un navegador", () => {
