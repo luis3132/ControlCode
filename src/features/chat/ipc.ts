@@ -2,6 +2,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 
+import type { SlashCommand } from "./message";
 import type { ChatEnvelope, ChatEvent, PermissionMode } from "./types";
 
 export interface ChatTurn {
@@ -22,6 +23,10 @@ export interface ChatTurn {
 }
 
 export const chatSend = (turn: ChatTurn) => invoke<void>("chat_send", { turn });
+/** Los comandos de `/` de la CLI instalada, con su descripción (ver `chat_commands`). Lanza
+ *  la CLI un momento con la cuenta y los pasos previos de la tab; no llama al modelo. */
+export const chatCommands = (cwd: string, env: Record<string, string>, prelaunch: string[]) =>
+  invoke<SlashCommand[]>("chat_commands", { cwd, env, prelaunch });
 export const chatStop = (tabId: string, side = false) => invoke<boolean>("chat_stop", { tabId, side });
 export const chatRunning = (tabId: string) => invoke<boolean>("chat_running", { tabId });
 

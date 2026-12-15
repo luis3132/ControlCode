@@ -503,3 +503,60 @@ fn effort_from(text: &str) -> Option<String> {
     let word = text.split(|c: char| !c.is_ascii_alphanumeric()).find(|w| !w.is_empty())?.to_lowercase();
     super::session::is_effort(&word).then_some(word)
 }
+
+/// Un comando de `/` como lo describe la CLI instalada.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SlashCommand {
+    pub name: String,
+    /// La descripción corta del menú si la trae, si no la larga.
+    pub description: String,
+    /// `<optional custom summarization instructions>`. Vacío = no lleva argumentos.
+    pub argument_hint: String,
+    /// Otros nombres que la CLI acepta (`/reset` y `/new` son `/clear`).
+    pub aliases: Vec<String>,
+    /// De la CLI y no una skill o un comando del proyecto.
+    pub builtin: bool,
+}
+
+/// El pedido `initialize` del protocolo de control de `--input-format stream-json`: la CLI
+/// contesta con todos sus comandos, sin llamar al modelo.
+pub const INITIALIZE_ID: &str = "cc-commands";
+
+pub fn initialize_line() -> String {
+    serde_json::json!({ "type": "control_request", "request_id": INITIALIZE_ID, "request": { "subtype": "initialize" } })
+        .to_string()
+}
+
+/// Los comandos de la respuesta a `initialize_line`, o `None` si la línea no es esa
+/// respuesta. Se saltean los internos (`__…`), que la CLI no muestra en su menú.
+pub fn initialize_commands(line: &str) -> Option<Vec<SlashCommand>> {
+    let v: Value = serde_json::from_str(line).ok()?;
+    if v.get("type").and_then(Value::as_str) != Some("control_response") {
+        return None;
+    }
+    let response = v.get("response")?;
+    if response.get("request_id").and_then(Value::as_str) != Some(INITIALIZE_ID) {
+        return None;
+    }
+    let list = response.get("response")?.get("commands")?.as_array()?;
+    let text = |c: &Value, key: &str| c.get(key).and_then(Value::as_str).unwrap_or("").trim().to_string();
+    Some(
+        list.iter()
+            .filter_map(|c| {
+                let name = text(c, "name");
+                if name.is_empty() || name.starts_with("__") {
+                    return None;
+                }
+                let short = text(c, "menuDescription");
+                Some(SlashCommand {
+                    description: if short.is_empty() { text(c, "description") } else { short },
+                    argument_hint: text(c, "argumentHint"),
+                    aliases: strings(c, "aliases"),
+                    builtin: c.get("builtin").and_then(Value::as_bool).unwrap_or(false),
+                    name,
+                })
+            })
+            .collect(),
+    )
+}

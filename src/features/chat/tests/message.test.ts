@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 
-import { buildContent, mention, modelChoices, modelLabel, modelShownAs, parseSlash, slashAction, slashMenu, slashQuery } from "../message";
+import {
+  buildContent, mention, mergeCommands, modelChoices, modelLabel, modelShownAs, parseSlash, slashAction, slashMenu, slashQuery,
+  type CommandSet, type SlashCommand,
+} from "../message";
 
 describe("buildContent", () => {
   it("las imágenes van primero y el texto vacío no se manda", () => {
@@ -22,21 +25,70 @@ describe("comandos de /", () => {
     expect(parseSlash("hola /model")).toBeNull();
   });
 
-  it("decide qué es de la app, qué es solo de la consola y qué va al agente", () => {
-    expect(slashAction("/clear", [])).toEqual({ kind: "builtin", name: "clear", args: "" });
-    expect(slashAction("/model opus", [])).toEqual({ kind: "builtin", name: "model", args: "opus" });
-    expect(slashAction("/resume", [])).toEqual({ kind: "terminalOnly", name: "resume" });
-    expect(slashAction("/reload-plugins", ["reload-plugins"])).toEqual({ kind: "terminalOnly", name: "reload-plugins" });
-    expect(slashAction("/graphify .", [])).toEqual({ kind: "send" });
-    expect(slashAction("hola", [])).toEqual({ kind: "send" });
+  /// Como los describe la CLI: con alias, argumentos y skills mezcladas.
+  const cmd = (name: string, extra: Partial<SlashCommand> = {}): SlashCommand => ({
+    name, description: `hace ${name}`, argumentHint: "", aliases: [], builtin: true, ...extra,
+  });
+  const set: CommandSet = {
+    known: [
+      cmd("compact", { argumentHint: "<instrucciones>" }),
+      cmd("clear", { aliases: ["reset", "new"] }),
+      cmd("model"),
+      cmd("context"),
+      cmd("code-review", { aliases: ["review"] }),
+      cmd("doctor"),
+      cmd("__remote-workflow"),
+      cmd("graphify", { builtin: false }),
+    ],
+    terminal: ["doctor", "reload-plugins"],
+  };
+
+  it("decide qué es de la app, qué abre la consola y qué corre la CLI", () => {
+    expect(slashAction("/clear", set)).toEqual({ kind: "builtin", name: "clear", args: "" });
+    // Un alias de la CLI es el mismo comando.
+    expect(slashAction("/reset", set)).toEqual({ kind: "builtin", name: "clear", args: "" });
+    expect(slashAction("/model opus", set)).toEqual({ kind: "builtin", name: "model", args: "opus" });
+    // Los que la lista vieja bloqueaba y la CLI corre.
+    expect(slashAction("/context", set)).toEqual({ kind: "send" });
+    expect(slashAction("/compact solo lo de hoy", set)).toEqual({ kind: "send" });
+    expect(slashAction("/graphify .", set)).toEqual({ kind: "send" });
+    // La CLI avisó que es de su consola.
+    expect(slashAction("/doctor", set)).toEqual({ kind: "console", name: "doctor" });
+    expect(slashAction("/reload-plugins", set)).toEqual({ kind: "console", name: "reload-plugins" });
+    // Ni lo describe ni lo avisa: un panel de la TUI.
+    expect(slashAction("/resume", set)).toEqual({ kind: "console", name: "resume" });
+    expect(slashAction("hola", set)).toEqual({ kind: "send" });
   });
 
-  it("el menú pone los de la app primero y filtra", () => {
-    const menu = slashMenu("", ["compact", "graphify", "doctor", "__remote", "code-review"], ["doctor"]);
+  /// Sin la lista todavía no se sabe qué es de la consola: decide la CLI.
+  it("sin la lista, lo desconocido se manda", () => {
+    expect(slashAction("/resume", { known: [], terminal: [] })).toEqual({ kind: "send" });
+    expect(slashAction("/doctor", { known: [], terminal: ["doctor"] })).toEqual({ kind: "console", name: "doctor" });
+  });
+
+  it("el menú pone los de la app primero, con lo que dice la CLI, y sin los internos", () => {
+    const menu = slashMenu("", set);
     expect(menu.map((e) => e.name)).toEqual([
-      "clear", "model", "effort", "mode", "btw", "compact", "graphify", "code-review",
+      "clear", "model", "effort", "mode", "btw", "compact", "context", "code-review", "doctor", "graphify", "reload-plugins",
     ]);
-    expect(slashMenu("rev", ["code-review", "review-pr"], []).map((e) => e.name)).toEqual(["review-pr", "code-review"]);
+    expect(menu.find((e) => e.name === "compact")).toEqual({
+      name: "compact", description: "hace compact", argumentHint: "<instrucciones>", kind: "cli",
+    });
+    expect(menu.find((e) => e.name === "doctor")?.kind).toBe("console");
+    expect(menu.find((e) => e.name === "reload-plugins")?.kind).toBe("console");
+    expect(menu[0]?.kind).toBe("app");
+  });
+
+  it("el menú filtra por nombre y por alias", () => {
+    expect(slashMenu("rev", set).map((e) => e.name)).toEqual(["code-review"]);
+    expect(slashMenu("new", set).map((e) => e.name)).toEqual(["clear"]);
+    expect(slashMenu("con", set).map((e) => e.name)).toEqual(["context"]);
+  });
+
+  it("los que solo vinieron por nombre se agregan sin repetir", () => {
+    const merged = mergeCommands(set.known, ["compact", "reset", "mcp__srv__prompt"]);
+    expect(merged.map((c) => c.name).slice(-1)).toEqual(["mcp__srv__prompt"]);
+    expect(merged.length).toBe(set.known.length + 1);
   });
 
   it("el menú se abre solo con una barra al principio y sin espacios", () => {

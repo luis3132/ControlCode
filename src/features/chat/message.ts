@@ -17,67 +17,116 @@ export function parseSlash(text: string): { name: string; args: string } | null 
   return m ? { name: m[1]!, args: (m[2] ?? "").trim() } : null;
 }
 
+/** Un comando de `/` como lo describe la CLI instalada (ver `chat_commands` en Rust). */
+export interface SlashCommand {
+  name: string;
+  description: string;
+  /** `<optional custom summarization instructions>`. Vacío = sin argumentos. */
+  argumentHint: string;
+  /** Otros nombres que acepta: `/reset` y `/new` son `/clear`. */
+  aliases: string[];
+  /** De la CLI, y no una skill o un comando del proyecto. */
+  builtin: boolean;
+}
+
 /**
- * Los comandos que en el chat son un componente y no texto para el agente:
+ * Lo que la app sabe de los comandos de esta carpeta: los que describe la CLI (su pedido
+ * `initialize`) y los que avisó que solo existen en la consola (`terminal_slash_commands`
+ * del `init` de cada turno). Ninguna lista vive acá: cambian con cada versión de la CLI, y
+ * una propia se quedó vieja y terminó bloqueando comandos que la CLI ya corría.
+ */
+export interface CommandSet {
+  known: SlashCommand[];
+  terminal: string[];
+}
+
+/**
+ * Los comandos que en el chat son un control de la app y no texto para la CLI:
  * - `clear`: empezar otra conversación (la anterior queda en Sesiones).
  * - `model`: el selector de modelo, o cambiarlo directo con `/model sonnet`.
  * - `effort`: cuánto puede pensar (`/effort high`), o el selector.
  * - `mode`: el modo de permisos.
  * - `btw`: una pregunta al margen, sobre una copia de la conversación.
- * `compact` va como texto: la CLI lo corre con `-p`.
+ * Todos los demás los corre la CLI.
  */
-export const BUILTIN_COMMANDS = ["clear", "model", "effort", "mode", "btw", "compact"] as const;
+export const BUILTIN_COMMANDS = ["clear", "model", "effort", "mode", "btw"] as const;
 export type BuiltinCommand = (typeof BUILTIN_COMMANDS)[number];
 
-/** Los que `claude -p` no tiene y solo existen en la TUI, además de los que avise `init`. */
-const TUI_ONLY = new Set([
-  "resume", "continue", "exit", "quit", "login", "logout", "config", "theme", "vim", "terminal-setup",
-  "ide", "statusline", "permissions", "memory", "doctor", "color", "focus", "help", "status", "export",
-  // Paneles de la TUI: mandarlos como texto le haría contestar al modelo sobre un panel
-  // que nadie ve, y encima gastando tokens.
-  "usage", "cost", "context", "agents", "hooks", "mcp", "plugin", "plugins", "bashes", "rewind",
-  "sessions", "upgrade", "release-notes", "bug", "feedback", "keybindings", "output-style",
-  "install-github-app", "privacy-settings", "todos", "add-dir",
-]);
+const isBuiltin = (name: string): name is BuiltinCommand => (BUILTIN_COMMANDS as readonly string[]).includes(name);
+
+/** Los descritos más los que solo vinieron por nombre en un `init` (los prompts de un
+ *  servidor MCP, uno agregado después de pedir la lista), sin repetir. */
+export function mergeCommands(described: SlashCommand[], names: string[]): SlashCommand[] {
+  const seen = new Set(described.flatMap((c) => [c.name, ...c.aliases]));
+  const extra = names
+    .filter((name) => !seen.has(name))
+    .map((name) => ({ name, description: "", argumentHint: "", aliases: [], builtin: false }));
+  return [...described, ...extra];
+}
+
+/** El nombre de verdad de un alias (`reset` → `clear`); si no es alias de nada, el mismo. */
+export function canonicalName(name: string, known: SlashCommand[]): string {
+  return known.find((c) => c.aliases.includes(name))?.name ?? name;
+}
 
 export type SlashAction =
   | { kind: "builtin"; name: BuiltinCommand; args: string }
-  | { kind: "terminalOnly"; name: string }
+  /** Solo existe en la consola: se abre ahí, con el comando escrito. */
+  | { kind: "console"; name: string }
   | { kind: "send" };
 
-/** Qué hacer con lo que se escribió. Lo que no es un comando, o es uno del agente (una
- *  skill, `.claude/commands`), se le manda tal cual. */
-export function slashAction(text: string, terminalCommands: string[]): SlashAction {
+/**
+ * Qué hacer con lo que se escribió.
+ *
+ * Lo que la CLI conoce se le manda. Lo que avisó que es de su consola, o un comando que no
+ * conoce cuando ya se sabe lo que conoce (los paneles de la TUI: `/resume`, `/rewind`,
+ * `/config`…), se abre en la consola. Sin la lista todavía, se manda: decide la CLI.
+ */
+export function slashAction(text: string, set: CommandSet): SlashAction {
   const cmd = parseSlash(text);
   if (!cmd) return { kind: "send" };
-  if ((BUILTIN_COMMANDS as readonly string[]).includes(cmd.name)) {
-    return { kind: "builtin", name: cmd.name as BuiltinCommand, args: cmd.args };
-  }
-  if (TUI_ONLY.has(cmd.name) || terminalCommands.includes(cmd.name)) return { kind: "terminalOnly", name: cmd.name };
+  const name = canonicalName(cmd.name, set.known);
+  if (isBuiltin(name)) return { kind: "builtin", name, args: cmd.args };
+  if (set.terminal.includes(name)) return { kind: "console", name };
+  if (set.known.length > 0 && !set.known.some((c) => c.name === name)) return { kind: "console", name };
   return { kind: "send" };
 }
 
 export interface SlashEntry {
   name: string;
-  builtin: boolean;
+  /** La de la CLI. Vacía en los de la app (los describe la app, traducidos) y en los que
+   *  solo se conocen por nombre. */
+  description: string;
+  argumentHint: string;
+  /** `app`: un control de la app. `cli`: lo corre la CLI. `console`: abre la consola. */
+  kind: "app" | "cli" | "console";
 }
 
 /** Lo que muestra el menú de `/` para lo escrito después de la barra: los de la app
- *  primero, después los del agente; los que empiezan así antes que los que solo lo
- *  contienen. */
-export function slashMenu(query: string, agentCommands: string[], terminalCommands: string[]): SlashEntry[] {
+ *  primero, después los de la CLI; los que empiezan así (por nombre o alias) antes que los
+ *  que solo lo contienen. */
+export function slashMenu(query: string, set: CommandSet): SlashEntry[] {
   const q = query.toLowerCase();
-  const builtins = new Set<string>(BUILTIN_COMMANDS);
-  const all: SlashEntry[] = [
-    ...BUILTIN_COMMANDS.map((name) => ({ name, builtin: true })),
-    ...agentCommands
-      .filter((name) => !builtins.has(name) && !TUI_ONLY.has(name) && !terminalCommands.includes(name))
-      .filter((name) => !name.startsWith("__"))
-      .map((name) => ({ name, builtin: false })),
+  const describe = (name: string) => set.known.find((c) => c.name === name);
+  const all: (SlashEntry & { aliases: string[] })[] = [
+    ...BUILTIN_COMMANDS.map((name) => ({
+      name, description: "", argumentHint: describe(name)?.argumentHint ?? "", kind: "app" as const,
+      aliases: describe(name)?.aliases ?? [],
+    })),
+    ...set.known
+      .filter((c) => !isBuiltin(c.name) && !c.name.startsWith("__"))
+      .map((c) => ({
+        name: c.name, description: c.description, argumentHint: c.argumentHint, aliases: c.aliases,
+        kind: set.terminal.includes(c.name) ? ("console" as const) : ("cli" as const),
+      })),
+    ...set.terminal
+      .filter((name) => !set.known.some((c) => c.name === name) && !isBuiltin(name))
+      .map((name) => ({ name, description: "", argumentHint: "", aliases: [], kind: "console" as const })),
   ];
-  const starts = all.filter((e) => e.name.toLowerCase().startsWith(q));
-  const contains = all.filter((e) => !e.name.toLowerCase().startsWith(q) && e.name.toLowerCase().includes(q));
-  return [...starts, ...contains];
+  const names = (e: { name: string; aliases: string[] }) => [e.name, ...e.aliases].map((n) => n.toLowerCase());
+  const starts = all.filter((e) => names(e).some((n) => n.startsWith(q)));
+  const contains = all.filter((e) => !starts.includes(e) && names(e).some((n) => n.includes(q)));
+  return [...starts, ...contains].map(({ aliases: _aliases, ...entry }) => entry);
 }
 
 /** La consulta del menú de `/`: lo escrito si es una barra y una palabra sin espacios. */

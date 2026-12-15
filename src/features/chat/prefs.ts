@@ -2,6 +2,7 @@
  * El modelo y el modo de permisos de cada tab en modo HTML. Son preferencias de la persona
  * para esa tab, no estado de la conversación: van en `localStorage` y no en la base.
  */
+import type { SlashCommand } from "./message";
 import { EFFORTS, type Effort, type PermissionMode } from "./types";
 
 const MODES: PermissionMode[] = ["default", "acceptEdits", "plan", "bypassPermissions"];
@@ -83,3 +84,17 @@ export function loadCommands(cwd: string): { slash: string[]; terminal: string[]
 }
 export const saveCommands = (cwd: string, slash: string[], terminal: string[]) =>
   write(`cc-chat-commands:${cwd}`, JSON.stringify({ slash, terminal }));
+
+/** La última lista descrita de comandos de esta carpeta y cuenta: con ella el menú sale
+ *  completo al instante, mientras se le vuelve a preguntar a la CLI. */
+export function loadCommandList(key: string): SlashCommand[] {
+  try {
+    const v = JSON.parse(read(`cc-chat-command-list:${key}`) ?? "null");
+    if (Array.isArray(v)) return v.filter((c): c is SlashCommand => typeof c?.name === "string");
+  } catch {
+    // ilegible: como si no hubiera
+  }
+  return [];
+}
+export const saveCommandList = (key: string, list: SlashCommand[]) =>
+  write(`cc-chat-command-list:${key}`, JSON.stringify(list));

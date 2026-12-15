@@ -32,6 +32,60 @@ pub async fn chat_send(app: AppHandle, turn: ChatTurn) -> Result<(), String> {
     .map_err(|e| e.to_string())?
 }
 
+/// Cuánto se espera la lista de comandos. Contesta en menos de un segundo; el tope es para
+/// una CLI que se cuelga (sin sesión iniciada, una versión vieja que no conoce el pedido).
+const COMMANDS_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// Los comandos de `/` de la CLI instalada en esta carpeta, con su descripción y sus
+/// argumentos: los built-in, las skills y los de `.claude/commands`.
+///
+/// Se le preguntan a ella y no se escriben acá porque cambian con cada versión: una lista
+/// propia se quedó vieja y terminó bloqueando comandos que la CLI ya corría. Lanza un
+/// proceso con la misma cuenta y los mismos pasos previos que un turno, le manda el pedido
+/// `initialize` (no llama al modelo, no gasta) y lo cierra.
+#[tauri::command]
+pub async fn chat_commands(
+    cwd: String,
+    env: std::collections::HashMap<String, String>,
+    prelaunch: Vec<String>,
+) -> Result<Vec<parse::SlashCommand>, String> {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+    let name = crate::agents::agent_command("claude-code").unwrap_or("claude");
+    let program = crate::util::find_program(name).map(|p| p.into_os_string()).unwrap_or_else(|| name.into());
+    let args: Vec<String> =
+        ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"].map(String::from).to_vec();
+    let mut cmd = super::launch::command_for(&program, &args, &prelaunch);
+    cmd.current_dir(&cwd)
+        .envs(&env)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .kill_on_drop(true);
+    let mut child = cmd.spawn().map_err(|e| format!("no se pudo lanzar '{}': {e}", program.to_string_lossy()))?;
+    let mut stdin = child.stdin.take().ok_or("sin stdin")?;
+    let stdout = child.stdout.take().ok_or("sin stdout")?;
+
+    let ask = async {
+        stdin.write_all(format!("{}\n", parse::initialize_line()).as_bytes()).await.map_err(|e| e.to_string())?;
+        stdin.flush().await.map_err(|e| e.to_string())?;
+        let mut lines = BufReader::new(stdout).lines();
+        while let Some(line) = lines.next_line().await.map_err(|e| e.to_string())? {
+            if let Some(commands) = parse::initialize_commands(&line) {
+                return Ok(commands);
+            }
+        }
+        Err("la CLI terminó sin decir sus comandos".to_string())
+    };
+    let result = tokio::time::timeout(COMMANDS_TIMEOUT, ask)
+        .await
+        .unwrap_or_else(|_| Err("la CLI no dijo sus comandos a tiempo".to_string()));
+    // Sin un mensaje no hay sesión: se cierra sin dejar nada.
+    drop(stdin);
+    let _ = child.kill().await;
+    result
+}
+
 /// Para el turno en curso. `false` si no había ninguno. Matar el árbol puede esperar (en
 /// macOS se le da un momento para cerrar antes de forzarlo), así que no va en el hilo
 /// principal.

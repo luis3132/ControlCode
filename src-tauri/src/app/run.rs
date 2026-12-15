@@ -272,6 +272,7 @@ pub fn run() {
             crate::ipc::bridge::cli_respond,
             crate::ipc::mcp::tab_browser_mcp,
             crate::chat::commands::chat_send,
+            crate::chat::commands::chat_commands,
             crate::chat::commands::chat_stop,
             crate::chat::commands::chat_running,
             crate::chat::commands::chat_transcript,

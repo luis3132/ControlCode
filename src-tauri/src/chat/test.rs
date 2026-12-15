@@ -570,3 +570,34 @@ fn muchas_lineas_seguidas_salen_en_pocas_tandas() {
     assert_eq!(text, "a".repeat(200), "no se pierde nada");
     assert!(batches.len() < 20, "200 líneas no pueden ser 200 redibujados: fueron {}", batches.len());
 }
+
+/// La respuesta real de `initialize` (Claude Code 2.1.347, recortada y sin la cuenta).
+const INITIALIZE: &str = include_str!("fixtures/claude_initialize.jsonl");
+
+/// Los comandos salen de la CLI, con descripción, argumentos y alias: así el menú de `/`
+/// tiene lo mismo que la TUI y los nuevos aparecen sin tocar la app.
+#[test]
+fn los_comandos_salen_de_la_respuesta_a_initialize() {
+    let commands = super::parse::initialize_commands(INITIALIZE.trim()).expect("es la respuesta");
+    let names: Vec<&str> = commands.iter().map(|c| c.name.as_str()).collect();
+    assert_eq!(names, ["compact", "clear", "usage", "code-review", "context", "docx"], "sin los internos __…");
+
+    let compact = &commands[0];
+    assert_eq!(compact.description, "Free up context by summarizing the conversation so far");
+    assert_eq!(compact.argument_hint, "<optional custom summarization instructions>");
+    assert!(compact.builtin);
+    assert_eq!(commands[1].aliases, ["reset", "new"]);
+    // La corta del menú, no el párrafo entero.
+    assert_eq!(commands[3].description, "Review the current diff or a PR for bugs");
+    assert!(!commands[5].builtin, "docx es una skill");
+}
+
+#[test]
+fn otra_linea_no_es_la_lista_de_comandos() {
+    use super::parse::initialize_commands;
+    assert!(initialize_commands(r#"{"type":"system","subtype":"init"}"#).is_none());
+    assert!(initialize_commands(r#"{"type":"control_response","response":{"request_id":"otro","response":{"commands":[]}}}"#).is_none());
+    assert!(initialize_commands("no es json").is_none());
+    let line = super::parse::initialize_line();
+    assert!(line.contains(r#""subtype":"initialize""#) && line.contains(super::parse::INITIALIZE_ID));
+}

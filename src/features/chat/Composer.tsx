@@ -12,8 +12,14 @@ import type { Tab } from "@/features/tabs/types";
 import { registerComposer } from "./bridge";
 import { agentEfforts, chatModels } from "./ipc";
 
-import { modelChoices, modelLabel, modelShownAs, slashAction, slashMenu, slashQuery, type BuiltinCommand } from "./message";
+import {
+  mergeCommands, modelChoices, modelLabel, modelShownAs, slashAction, slashMenu, slashQuery, type BuiltinCommand,
+  type CommandSet, type SlashEntry,
+} from "./message";
 import { loadCommands, loadSeenModels } from "./prefs";
+import { useDescribedCommands } from "./slashCommands";
+import { switchToTerminal } from "./switchMode";
+import { sendWhenReady } from "@/features/terminal/terminalRegistry";
 import { useChatStore } from "./store";
 import { EFFORTS, type Effort, type ImageAttachment, type PermissionMode } from "./types";
 
@@ -105,18 +111,17 @@ export function Composer({ tab, isActive }: { tab: Tab; isActive: boolean }) {
     return () => { stale = true; };
   }, [tab.agentId]);
 
-  // Los comandos del agente: los del último arranque de esta tab o, antes del primero, los
-  // que se vieron en esta carpeta.
-  const commands = useMemo(() => {
-    if (c.info) return { slash: c.info.slashCommands, terminal: c.info.terminalCommands };
-    return loadCommands(tab.cwd);
-  }, [c.info, tab.cwd]);
+  // Los comandos los dice la CLI: descritos (su pedido `initialize`) y por nombre en el
+  // `init` de cada turno, que es además quien avisa cuáles son solo de su consola. Antes
+  // del primer turno, los que se vieron en esta carpeta.
+  const described = useDescribedCommands(tab);
+  const commands = useMemo<CommandSet>(() => {
+    const seen = c.info ? { slash: c.info.slashCommands, terminal: c.info.terminalCommands } : loadCommands(tab.cwd);
+    return { known: mergeCommands(described, seen.slash), terminal: seen.terminal };
+  }, [c.info, tab.cwd, described]);
 
   const query = slashQuery(c.draft);
-  const menu = useMemo(
-    () => (query === null ? [] : slashMenu(query, commands.slash, commands.terminal).slice(0, 12)),
-    [query, commands]
-  );
+  const menu = useMemo(() => (query === null ? [] : slashMenu(query, commands)), [query, commands]);
   useEffect(() => setMenuIndex(0), [query]);
 
   const runBuiltin = (name: BuiltinCommand, args: string) => {
@@ -128,7 +133,6 @@ export function Composer({ tab, isActive }: { tab: Tab; isActive: boolean }) {
     }
     store.setDraft(tabId, "");
     if (name === "clear") void store.newConversation(tabId);
-    else if (name === "compact") store.send(tabId, { text: args ? `/compact ${args}` : "/compact", images: [] });
     else if (name === "btw") store.askSide(tabId, args);
     else if (name === "model") {
       // Cualquier nombre vale: `--model` acepta los alias y los nombres completos, así que
@@ -148,21 +152,35 @@ export function Composer({ tab, isActive }: { tab: Tab; isActive: boolean }) {
   const submit = () => {
     const text = c.draft;
     if (!text.trim() && c.images.length === 0) return;
-    const action = slashAction(text, commands.terminal);
+    const action = slashAction(text, commands);
     if (action.kind === "builtin") return runBuiltin(action.name, action.args);
-    if (action.kind === "terminalOnly") {
-      store.notice(tabId, "info", t("chat.terminalOnly", { name: action.name }));
-      return;
-    }
+    if (action.kind === "console") return openInConsole(text.trim());
     store.send(tabId, { text, images: c.images });
     store.setDraft(tabId, "");
     for (let i = c.images.length - 1; i >= 0; i--) store.removeImage(tabId, i);
   };
 
-  const pick = (name: string, builtin: boolean) => {
-    if (builtin) return runBuiltin(name as BuiltinCommand, "");
-    // Uno del agente se escribe para que la persona le agregue argumentos.
-    store.setDraft(tabId, `/${name} `);
+  /**
+   * Un comando que solo existe en la consola (`/resume`, `/rewind`, `/config`…): se pasa la
+   * tab a la consola, con la misma sesión, y se escribe ahí apenas la TUI arranca. Así
+   * ninguno queda fuera de alcance aunque el chat no tenga cómo mostrarlo.
+   */
+  const openInConsole = (line: string) => {
+    store.setDraft(tabId, "");
+    void switchToTerminal(tab).then(() => sendWhenReady(tabId, line)).catch(console.error);
+  };
+
+  const pick = (entry: SlashEntry) => {
+    if (entry.kind === "app") return runBuiltin(entry.name as BuiltinCommand, "");
+    // Sin argumentos no hay nada más que escribir: se corre ya, como en la TUI.
+    if (!entry.argumentHint) {
+      if (entry.kind === "console") return openInConsole(`/${entry.name}`);
+      store.setDraft(tabId, "");
+      store.send(tabId, { text: `/${entry.name}`, images: [] });
+      return;
+    }
+    // Con argumentos se deja escrito para completarlos.
+    store.setDraft(tabId, `/${entry.name} `);
     ref.current?.focus();
   };
 
@@ -174,7 +192,7 @@ export function Composer({ tab, isActive }: { tab: Tab; isActive: boolean }) {
       if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey)) {
         e.preventDefault();
         const entry = menu[menuIndex]!;
-        pick(entry.name, entry.builtin);
+        pick(entry);
         return;
       }
       if (e.key === "Escape") { e.preventDefault(); store.setDraft(tabId, ""); return; }
@@ -267,7 +285,7 @@ export function Composer({ tab, isActive }: { tab: Tab; isActive: boolean }) {
   // conversación para liberar contexto" como etiqueta es una frase, no una opción.
   const moreItems: DropdownItem[] = [
     { id: "btw", label: twoLines(t("chat.btw"), t("chat.cmd.btw")), onSelect: () => runBuiltin("btw", "") },
-    { id: "compact", label: twoLines(t("chat.compact"), t("chat.cmd.compact")), onSelect: () => runBuiltin("compact", "") },
+    { id: "compact", label: twoLines(t("chat.compact"), t("chat.cmd.compact")), onSelect: () => store.send(tabId, { text: "/compact", images: [] }) },
     { id: "clear", label: twoLines(t("chat.newConversation"), t("chat.cmd.clear")), onSelect: () => runBuiltin("clear", "") },
   ];
 
@@ -288,18 +306,30 @@ export function Composer({ tab, isActive }: { tab: Tab; isActive: boolean }) {
     <div className="shrink-0 bg-white dark:bg-surface">
       <div className="relative w-full px-5 lg:px-8 pt-1 pb-3 flex flex-col gap-1.5">
         {menu.length > 0 && (
-          <div role="listbox" className="absolute left-5 lg:left-8 right-5 lg:right-8 max-w-md bottom-full mb-1 z-20 max-h-72 overflow-y-auto
+          <div role="listbox" className="absolute left-5 lg:left-8 right-5 lg:right-8 max-w-2xl bottom-full mb-1 z-20 max-h-80 overflow-y-auto
             rounded-lg border border-gray-200 dark:border-white/10 bg-white dark:bg-surface-raised shadow-xl py-1">
             {menu.map((entry, i) => (
               <Button key={entry.name} variant="custom" role="option" aria-selected={i === menuIndex}
+                ref={i === menuIndex ? (el: HTMLElement | null) => el?.scrollIntoView({ block: "nearest" }) : undefined}
                 onMouseEnter={() => setMenuIndex(i)}
-                onClick={() => pick(entry.name, entry.builtin)}
+                onClick={() => pick(entry)}
+                title={entry.description || undefined}
                 className={`w-full flex items-center gap-2 px-3 h-8 text-left text-[12px]
                   ${i === menuIndex ? "bg-accent-50 dark:bg-accent-500/15" : ""}`}>
-                <span className="font-mono text-gray-800 dark:text-gray-100">/{entry.name}</span>
-                <span className="truncate text-[11px] text-gray-400 dark:text-white/35">
-                  {entry.builtin ? t(`chat.cmd.${entry.name}`) : t("chat.cmd.agent")}
+                <span className="shrink-0 font-mono text-gray-800 dark:text-gray-100">/{entry.name}</span>
+                {entry.argumentHint && (
+                  <span className="shrink-0 max-w-[40%] truncate font-mono text-[11px] text-gray-400 dark:text-white/30">
+                    {entry.argumentHint}
+                  </span>
+                )}
+                <span className="min-w-0 flex-1 truncate text-[11px] text-gray-500 dark:text-white/45">
+                  {entry.kind === "app" ? t(`chat.cmd.${entry.name}`) : entry.description || t("chat.cmd.agent")}
                 </span>
+                {entry.kind === "console" && (
+                  <span className="shrink-0 px-1.5 rounded text-[10px] bg-gray-100 text-gray-500 dark:bg-white/10 dark:text-white/50">
+                    {t("chat.cmd.console")}
+                  </span>
+                )}
               </Button>
             ))}
           </div>
