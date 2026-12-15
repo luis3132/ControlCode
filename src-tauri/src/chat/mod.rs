@@ -2,6 +2,7 @@
 //! la TUI, con un turno `claude -p` por mensaje (ver `session.rs`).
 
 pub mod commands;
+pub mod dialect;
 pub(crate) mod launch;
 pub mod models;
 pub mod parse;

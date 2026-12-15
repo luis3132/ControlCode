@@ -60,7 +60,10 @@ fn un_turno_real_trae_init_herramienta_resultado_texto_y_cierre() {
     });
     assert_eq!(Some(deltas), full);
 
-    match events.last() {
+    // El último después del medidor de contexto, que el cierre trae detrás (con la ventana
+    // del modelo: así se sabe que la CLI de verdad la manda).
+    assert!(events.contains(&ChatEvent::Context { used: None, window: Some(1_000_000) }));
+    match events.iter().rev().find(|e| !matches!(e, ChatEvent::Context { .. })) {
         Some(ChatEvent::Result { ok, cost_usd, tokens_in, tokens_out, .. }) => {
             assert!(ok);
             assert!(cost_usd.unwrap() > 0.0);
@@ -86,7 +89,10 @@ fn compactar_con_p_avisa_y_trae_el_resumen() {
 
 #[test]
 fn el_historial_trae_la_conversacion_entera_sin_lo_que_inyecta_la_cli() {
-    let events = transcript(SESSION);
+    // El medidor de contexto va aparte (tiene su test): acá se mira la conversación.
+    let events: Vec<ChatEvent> =
+        transcript(SESSION).into_iter().filter(|e| !matches!(e, ChatEvent::Context { .. })).collect();
+    assert!(transcript(SESSION).iter().any(|e| matches!(e, ChatEvent::Context { used: Some(_), .. })));
     let kinds: Vec<&str> = events
         .iter()
         .map(|e| match e {
@@ -148,6 +154,7 @@ fn thinking_imagenes_subagentes_y_errores() {
 fn turn(resume: bool) -> ChatTurn {
     ChatTurn {
         tab_id: "tab-1".into(),
+        agent_id: None,
         cwd: "/p".into(),
         session_id: "s-1".into(),
         resume,
@@ -249,10 +256,10 @@ fn un_turno_con_un_proceso_falso_emite_y_termina() {
     t.tab_id = "tab-fake".into();
     t.cwd = dir.to_string_lossy().into_owned();
     tauri::async_runtime::block_on(async {
-        super::session::start(app.handle(), t.clone(), "sh".into(), vec![script.to_string_lossy().into_owned()])
+        super::session::start(app.handle(), t.clone(), "sh".into(), vec![script.to_string_lossy().into_owned()], super::dialect::Harness::Claude, Default::default())
             .unwrap();
         // Un segundo mensaje mientras corre el primero no lanza otro proceso.
-        assert!(super::session::start(app.handle(), t, "sh".into(), vec![]).is_err());
+        assert!(super::session::start(app.handle(), t, "sh".into(), vec![], super::dialect::Harness::Claude, Default::default()).is_err());
         for _ in 0..100 {
             if !super::session::is_running("tab-fake") {
                 break;
@@ -294,7 +301,7 @@ fn parar_un_turno_lo_mata_y_lo_marca() {
     t.tab_id = "tab-stop".into();
     t.cwd = std::env::temp_dir().to_string_lossy().into_owned();
     tauri::async_runtime::block_on(async {
-        super::session::start(app.handle(), t, "sleep".into(), vec!["30".into()]).unwrap();
+        super::session::start(app.handle(), t, "sleep".into(), vec!["30".into()], super::dialect::Harness::Claude, Default::default()).unwrap();
         assert!(super::session::is_running("tab-stop"));
         assert!(super::session::stop("tab-stop", false));
         for _ in 0..100 {
@@ -551,7 +558,7 @@ fn muchas_lineas_seguidas_salen_en_pocas_tandas() {
     t.tab_id = "tab-burst".into();
     t.cwd = dir.to_string_lossy().into_owned();
     tauri::async_runtime::block_on(async {
-        super::session::start(app.handle(), t, "sh".into(), vec![script.to_string_lossy().into_owned()]).unwrap();
+        super::session::start(app.handle(), t, "sh".into(), vec![script.to_string_lossy().into_owned()], super::dialect::Harness::Claude, Default::default()).unwrap();
         for _ in 0..200 {
             if !super::session::is_running("tab-burst") {
                 break;
@@ -569,4 +576,228 @@ fn muchas_lineas_seguidas_salen_en_pocas_tandas() {
         .collect();
     assert_eq!(text, "a".repeat(200), "no se pierde nada");
     assert!(batches.len() < 20, "200 líneas no pueden ser 200 redibujados: fueron {}", batches.len());
+}
+
+/// La respuesta real de `initialize` (Claude Code 2.1.347, recortada y sin la cuenta).
+const INITIALIZE: &str = include_str!("fixtures/claude_initialize.jsonl");
+
+/// Los comandos salen de la CLI, con descripción, argumentos y alias: así el menú de `/`
+/// tiene lo mismo que la TUI y los nuevos aparecen sin tocar la app.
+#[test]
+fn los_comandos_salen_de_la_respuesta_a_initialize() {
+    let commands = super::parse::initialize_commands(INITIALIZE.trim()).expect("es la respuesta");
+    let names: Vec<&str> = commands.iter().map(|c| c.name.as_str()).collect();
+    assert_eq!(names, ["compact", "clear", "usage", "code-review", "context", "docx"], "sin los internos __…");
+
+    let compact = &commands[0];
+    assert_eq!(compact.description, "Free up context by summarizing the conversation so far");
+    assert_eq!(compact.argument_hint, "<optional custom summarization instructions>");
+    assert!(compact.builtin);
+    assert_eq!(commands[1].aliases, ["reset", "new"]);
+    // La corta del menú, no el párrafo entero.
+    assert_eq!(commands[3].description, "Review the current diff or a PR for bugs");
+    assert!(!commands[5].builtin, "docx es una skill");
+}
+
+#[test]
+fn otra_linea_no_es_la_lista_de_comandos() {
+    use super::parse::initialize_commands;
+    assert!(initialize_commands(r#"{"type":"system","subtype":"init"}"#).is_none());
+    assert!(initialize_commands(r#"{"type":"control_response","response":{"request_id":"otro","response":{"commands":[]}}}"#).is_none());
+    assert!(initialize_commands("no es json").is_none());
+    let line = super::parse::initialize_line();
+    assert!(line.contains(r#""subtype":"initialize""#) && line.contains(super::parse::INITIALIZE_ID));
+}
+
+/// El medidor de contexto: lo usado sale de cada mensaje del hilo principal (caché
+/// incluida), la ventana del cierre del turno.
+#[test]
+fn el_contexto_sale_del_uso_del_mensaje_y_la_ventana_del_cierre() {
+    use super::parse::{parse_line, ChatEvent};
+    let msg = r#"{"type":"assistant","message":{"content":[{"type":"text","text":"hola"}],
+        "usage":{"input_tokens":10,"cache_creation_input_tokens":200,"cache_read_input_tokens":20000,"output_tokens":5}}}"#;
+    let events = parse_line(&msg.replace('\n', ""));
+    assert!(events.contains(&ChatEvent::Context { used: Some(20_215), window: None }), "{events:?}");
+
+    // Un subagente tiene su propio contexto: no mueve el medidor.
+    let sub = r#"{"type":"assistant","parent_tool_use_id":"t1","message":{"content":[{"type":"text","text":"x"}],"usage":{"input_tokens":99}}}"#;
+    assert!(!parse_line(sub).iter().any(|e| matches!(e, ChatEvent::Context { .. })));
+
+    // La salida de un comando local viene en cero: no es contexto.
+    let synthetic = r#"{"type":"assistant","message":{"content":[{"type":"text","text":"x"}],"usage":{"input_tokens":0,"output_tokens":0}}}"#;
+    assert!(!parse_line(synthetic).iter().any(|e| matches!(e, ChatEvent::Context { .. })));
+
+    let result = r#"{"type":"result","subtype":"success","is_error":false,"modelUsage":{
+        "claude-haiku-5-5":{"contextWindow":200000},"claude-opus-5-5":{"contextWindow":1000000}}}"#;
+    let events = parse_line(&result.replace('\n', ""));
+    assert!(events.contains(&ChatEvent::Context { used: None, window: Some(1_000_000) }), "{events:?}");
+}
+
+// ── Las otras CLIs ──────────────────────────────────────────────
+
+fn run_dialect(harness: super::dialect::Harness, lines: &str, code: Option<i32>) -> Vec<ChatEvent> {
+    let mut d = harness.dialect(Some("m".into()));
+    let mut out: Vec<ChatEvent> = lines.lines().flat_map(|l| d.line(l)).collect();
+    out.extend(d.finish(code));
+    out
+}
+
+#[test]
+fn un_turno_real_de_opencode_se_dibuja_como_uno_de_claude() {
+    use super::dialect::Harness;
+    let events = run_dialect(Harness::OpenCode, include_str!("fixtures/opencode_turn.jsonl"), Some(0));
+    // La sesión, una sola vez, con el id que inventó OpenCode.
+    let inits: Vec<_> = events.iter().filter(|e| matches!(e, ChatEvent::Init { .. })).collect();
+    assert_eq!(inits.len(), 1);
+    assert!(matches!(inits[0], ChatEvent::Init { session_id: Some(id), .. } if id.starts_with("ses_")));
+    // La herramienta con el nombre de Claude Code y su error.
+    let tool = events.iter().find_map(|e| match e {
+        ChatEvent::ToolUse { id, name, .. } => Some((id.clone(), name.clone())),
+        _ => None,
+    });
+    let (id, name) = tool.expect("una herramienta");
+    assert_eq!(name, "Bash");
+    assert!(events.iter().any(|e| matches!(e, ChatEvent::ToolResult { tool_use_id, is_error: true, .. } if *tool_use_id == id)));
+    assert!(events.iter().any(|e| matches!(e, ChatEvent::Text { .. })));
+    // El cierre lo arma el adaptador: OpenCode no manda uno.
+    match events.last() {
+        Some(ChatEvent::Result { ok: true, tokens_in: Some(i), tokens_out: Some(o), .. }) => {
+            assert_eq!((*i, *o), (8192, 87));
+        }
+        other => panic!("sin cierre: {other:?}"),
+    }
+}
+
+#[test]
+fn codex_trae_comandos_ediciones_y_tareas() {
+    use super::dialect::Harness;
+    let lines = r#"{"type":"thread.started","thread_id":"0199a213-81c0-7800-8aa1-bbab2a035a53"}
+{"type":"turn.started"}
+{"type":"item.completed","item":{"id":"item_0","type":"reasoning","text":"Mirando el repo"}}
+{"type":"item.started","item":{"id":"item_1","type":"command_execution","command":"bash -lc ls","status":"in_progress"}}
+{"type":"item.completed","item":{"id":"item_1","type":"command_execution","command":"bash -lc ls","aggregated_output":"docs\nsdk\n","exit_code":0,"status":"completed"}}
+{"type":"item.completed","item":{"id":"item_2","type":"file_change","changes":[{"path":"src/a.rs","kind":"update"}],"status":"completed"}}
+{"type":"item.started","item":{"id":"item_3","type":"todo_list","items":[{"text":"Leer","completed":true},{"text":"Arreglar","completed":false}]}}
+{"type":"item.completed","item":{"id":"item_4","type":"agent_message","text":"Listo."}}
+{"type":"turn.completed","usage":{"input_tokens":24763,"cached_input_tokens":24448,"output_tokens":122}}"#;
+    let events = run_dialect(Harness::Codex, lines, Some(0));
+    assert!(matches!(&events[0], ChatEvent::Init { session_id: Some(id), .. } if id.starts_with("0199a213")));
+    let uses: Vec<&str> = events
+        .iter()
+        .filter_map(|e| match e {
+            ChatEvent::ToolUse { name, .. } => Some(name.as_str()),
+            _ => None,
+        })
+        .collect();
+    // El comando se ve una vez aunque llegue al empezar y al terminar.
+    assert_eq!(uses, ["Bash", "ApplyPatch", "TodoWrite"]);
+    assert!(events.iter().any(|e| matches!(e, ChatEvent::ToolResult { content, is_error: false, .. } if content == "docs\nsdk\n")));
+    let todos = events.iter().find_map(|e| match e {
+        ChatEvent::ToolUse { name, input, .. } if name == "TodoWrite" => Some(input.clone()),
+        _ => None,
+    });
+    assert_eq!(todos.unwrap()["todos"][0]["status"], "completed");
+    assert!(events.iter().any(|e| matches!(e, ChatEvent::Thinking { .. })));
+    assert!(matches!(events.last(), Some(ChatEvent::Result { ok: true, tokens_in: Some(24763), .. })));
+}
+
+#[test]
+fn un_turno_fallido_de_codex_dice_por_que() {
+    use super::dialect::Harness;
+    let lines = r#"{"type":"thread.started","thread_id":"t1"}
+{"type":"turn.failed","error":{"message":"stream disconnected"}}"#;
+    let events = run_dialect(Harness::Codex, lines, Some(1));
+    assert!(matches!(events.last(), Some(ChatEvent::Result { ok: false, error: Some(e), .. }) if e == "stream disconnected"));
+    // Sin nada que decir, el cierre lo deja al stderr del proceso.
+    assert!(run_dialect(Harness::Codex, r#"{"type":"turn.started"}"#, Some(1)).is_empty());
+}
+
+#[test]
+fn gemini_escribe_de_a_pedazos_y_cierra_con_sus_tokens() {
+    use super::dialect::Harness;
+    let lines = r#"{"type":"init","timestamp":"t","session_id":"s-gem","model":"gemini-2.5-pro"}
+{"type":"message","role":"user","content":"hola"}
+{"type":"message","role":"assistant","content":"Voy a ","delta":true}
+{"type":"message","role":"assistant","content":"leerlo.","delta":true}
+{"type":"tool_use","tool_name":"read_file","tool_id":"r1","parameters":{"file_path":"a.txt"}}
+{"type":"tool_result","tool_id":"r1","status":"success","output":"uno"}
+{"type":"tool_use","tool_name":"replace","tool_id":"r2","parameters":{"file_path":"a.txt","old_string":"uno","new_string":"dos"}}
+{"type":"tool_result","tool_id":"r2","status":"error","error":{"type":"x","message":"no existe"}}
+{"type":"result","status":"success","stats":{"input_tokens":100,"output_tokens":20,"duration_ms":5}}"#;
+    let events = run_dialect(Harness::Gemini, lines, Some(0));
+    assert!(matches!(&events[0], ChatEvent::Init { session_id: Some(id), model: Some(m), .. } if id == "s-gem" && m == "gemini-2.5-pro"));
+    assert!(events.iter().any(|e| matches!(e, ChatEvent::TextDelta { .. })));
+    assert!(events.iter().any(|e| matches!(e, ChatEvent::Text { text, .. } if text == "Voy a leerlo.")));
+    let edit = events.iter().find_map(|e| match e {
+        ChatEvent::ToolUse { name, input, .. } if name == "Edit" => Some(input.clone()),
+        _ => None,
+    });
+    assert_eq!(edit.unwrap()["new_string"], "dos");
+    assert!(events.iter().any(|e| matches!(e, ChatEvent::ToolResult { tool_use_id, is_error: true, content, .. } if tool_use_id == "r2" && content == "no existe")));
+    // Un solo cierre: el de `result`, no otro al salir.
+    assert_eq!(events.iter().filter(|e| matches!(e, ChatEvent::Result { .. })).count(), 1);
+}
+
+#[test]
+fn kimi_trae_mensajes_de_chat_y_la_sesion_al_final() {
+    use super::dialect::Harness;
+    let lines = r#"{"role":"assistant","content":"Miro el directorio.","tool_calls":[{"type":"function","id":"tc_1","function":{"name":"Bash","arguments":"{\"command\":\"ls\"}"}}]}
+{"role":"tool","tool_call_id":"tc_1","content":"file1.py\nfile2.py"}
+{"role":"assistant","content":"Hay dos archivos."}
+{"type":"session.resume_hint","session_id":"kimi-123"}"#;
+    let events = run_dialect(Harness::Kimi, lines, Some(0));
+    assert!(events.iter().any(|e| matches!(e, ChatEvent::ToolUse { id, name, .. } if id == "tc_1" && name == "Bash")));
+    assert!(events.iter().any(|e| matches!(e, ChatEvent::ToolResult { tool_use_id, content, .. } if tool_use_id == "tc_1" && content.contains("file2"))));
+    assert!(events.iter().any(|e| matches!(e, ChatEvent::Init { session_id: Some(id), .. } if id == "kimi-123")));
+    assert!(matches!(events.last(), Some(ChatEvent::Result { ok: true, .. })));
+}
+
+#[test]
+fn cada_cli_recibe_el_modo_y_la_sesion_a_su_manera() {
+    use super::dialect::{args, Harness, Message};
+    let msg = Message { text: "-hola".into(), images: vec![] };
+    let mut t = turn(true);
+    t.permission_mode = Some("plan".into());
+    t.model = Some("p/m".into());
+
+    let oc = args(Harness::OpenCode, &t, &msg, &[]);
+    assert_eq!(&oc[..4], ["run", "--format", "json", "--thinking"]);
+    assert!(oc.windows(2).any(|w| w == ["--session", "s-1"]));
+    assert!(oc.windows(2).any(|w| w == ["--agent", "plan"]));
+    // El pedido va después de `--`: uno que empieza con guion no es una flag.
+    assert_eq!(&oc[oc.len() - 2..], ["--", "-hola"]);
+
+    let cx = args(Harness::Codex, &t, &msg, &["-c".into(), "mcp=1".into()]);
+    assert!(cx.windows(2).any(|w| w == ["--sandbox", "read-only"]));
+    // Las flags de `exec` (el MCP incluido) van antes de `resume`.
+    let resume = cx.iter().position(|a| a == "resume").unwrap();
+    assert!(cx.iter().position(|a| a == "mcp=1").unwrap() < resume);
+    assert_eq!(&cx[resume..], ["resume", "s-1", "--", "-hola"]);
+
+    let gm = args(Harness::Gemini, &t, &msg, &[]);
+    assert!(gm.windows(2).any(|w| w == ["--approval-mode", "plan"]));
+    assert!(gm.windows(2).any(|w| w == ["--resume", "s-1"]));
+    assert!(gm.windows(2).any(|w| w == ["--prompt", " -hola"]));
+
+    let new = turn(false);
+    let gm = args(Harness::Gemini, &new, &msg, &[]);
+    assert!(gm.windows(2).any(|w| w == ["--session-id", "s-1"]));
+    // Las que inventan el id no reciben uno al empezar.
+    assert!(!args(Harness::OpenCode, &new, &msg, &[]).iter().any(|a| a == "--session"));
+    assert!(!args(Harness::Kimi, &new, &msg, &[]).iter().any(|a| a == "--session"));
+}
+
+#[test]
+fn las_herramientas_de_cada_cli_llevan_los_nombres_de_claude() {
+    use super::dialect::chat_tool;
+    let (name, input) = chat_tool("edit", &serde_json::json!({"filePath": "a.ts", "oldString": "x", "newString": "y"}));
+    assert_eq!(name, "Edit");
+    assert_eq!(input, serde_json::json!({"file_path": "a.ts", "old_string": "x", "new_string": "y"}));
+    let (name, input) = chat_tool("write_todos", &serde_json::json!({"todos": [{"description": "a", "status": "done"}]}));
+    assert_eq!(name, "TodoWrite");
+    assert_eq!(input["todos"][0]["content"], "a");
+    assert_eq!(input["todos"][0]["status"], "completed");
+    // Una que no se conoce queda con su input tal cual.
+    let raw = serde_json::json!({"foo": 1});
+    assert_eq!(chat_tool("whatever", &raw), ("whatever".to_string(), raw));
 }

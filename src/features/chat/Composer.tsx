@@ -10,10 +10,19 @@ import { dropText } from "@/features/explorer/paths";
 import type { Tab } from "@/features/tabs/types";
 
 import { registerComposer } from "./bridge";
+import { chatCaps } from "./harness";
 import { agentEfforts, chatModels } from "./ipc";
 
-import { modelChoices, modelLabel, modelShownAs, slashAction, slashMenu, slashQuery, type BuiltinCommand } from "./message";
-import { loadCommands, loadSeenModels } from "./prefs";
+import {
+  mergeCommands, modelChoices, nextMode, promptHistory, modelLabel, modelShownAs, slashAction, slashMenu, slashQuery, type BuiltinCommand,
+  type CommandSet, type SlashEntry,
+} from "./message";
+import { loadCommands, loadContextWindow, loadSeenModels } from "./prefs";
+import { ContextMeter } from "./ContextMeter";
+import { useDescribedCommands } from "./slashCommands";
+import { applyMention, mentionQuery, rankFiles, useProjectFiles } from "./fileMention";
+import { switchToTerminal } from "./switchMode";
+import { sendWhenReady } from "@/features/terminal/terminalRegistry";
 import { useChatStore } from "./store";
 import { EFFORTS, type Effort, type ImageAttachment, type PermissionMode } from "./types";
 
@@ -51,11 +60,20 @@ export function Composer({ tab, isActive }: { tab: Tab; isActive: boolean }) {
     return {
       info: cur.chat.info, draft: cur.draft, effort: cur.effort, images: cur.images, mode: cur.mode,
       model: cur.model, queue: cur.queue, running: cur.running, starting: cur.starting,
+      context: cur.chat.context,
     };
   }));
   const store = useChatStore.getState();
   const ref = useRef<HTMLTextAreaElement>(null);
   const [menuIndex, setMenuIndex] = useState(0);
+  /** Dónde está el cursor: el menú de `@` sale de lo escrito justo antes. */
+  const [caret, setCaret] = useState(0);
+  /** El `@` (por dónde empieza) cuyo menú se cerró con Escape: no se vuelve a abrir solo. */
+  const [mentionClosed, setMentionClosed] = useState<number | null>(null);
+  /** Recorriendo con ↑/↓ lo que ya se mandó: en cuál está, y lo que había escrito antes de
+   *  empezar (vuelve al pasar el último). `null` = escribiendo. */
+  const [histPos, setHistPos] = useState<number | null>(null);
+  const beforeHistory = useRef("");
   const [modelOpen, setModelOpen] = useState(false);
   const [modeOpen, setModeOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
@@ -105,19 +123,45 @@ export function Composer({ tab, isActive }: { tab: Tab; isActive: boolean }) {
     return () => { stale = true; };
   }, [tab.agentId]);
 
-  // Los comandos del agente: los del último arranque de esta tab o, antes del primero, los
-  // que se vieron en esta carpeta.
-  const commands = useMemo(() => {
-    if (c.info) return { slash: c.info.slashCommands, terminal: c.info.terminalCommands };
-    return loadCommands(tab.cwd);
-  }, [c.info, tab.cwd]);
+  // Los comandos los dice la CLI: descritos (su pedido `initialize`) y por nombre en el
+  // `init` de cada turno, que es además quien avisa cuáles son solo de su consola. Antes
+  // del primer turno, los que se vieron en esta carpeta.
+  const caps = chatCaps(tab.agentId);
+  const described = useDescribedCommands(tab, caps.commands);
+  const commands = useMemo<CommandSet>(() => {
+    // Las demás CLIs no dicen sus comandos: el menú tiene los de la app, y lo demás que
+    // empiece con `/` se le manda tal cual.
+    if (!caps.commands) return { known: mergeCommands([], []), terminal: [] };
+    const seen = c.info ? { slash: c.info.slashCommands, terminal: c.info.terminalCommands } : loadCommands(tab.cwd);
+    return { known: mergeCommands(described, seen.slash), terminal: seen.terminal };
+  }, [c.info, tab.cwd, described, caps.commands]);
 
   const query = slashQuery(c.draft);
-  const menu = useMemo(
-    () => (query === null ? [] : slashMenu(query, commands.slash, commands.terminal).slice(0, 12)),
-    [query, commands]
+  const menu = useMemo(() => (query === null ? [] : slashMenu(query, commands)), [query, commands]);
+
+  // `@`: los archivos del proyecto, como en Claude Code.
+  const at = query === null ? mentionQuery(c.draft, Math.min(caret, c.draft.length)) : null;
+  const mentionOpen = at !== null && at.start !== mentionClosed;
+  const files = useProjectFiles(tab.cwd, mentionOpen);
+  const fileMenu = useMemo(
+    () => (mentionOpen && at ? rankFiles(files, at.query, 30) : []),
+    // `at` cambia de objeto en cada render: cuentan su consulta y dónde empieza.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [files, mentionOpen, at?.query, at?.start]
   );
-  useEffect(() => setMenuIndex(0), [query]);
+  const options = menu.length > 0 ? menu.length : fileMenu.length;
+  useEffect(() => setMenuIndex(0), [query, at?.query]);
+
+  const pickFile = (path: string) => {
+    if (!at) return;
+    const next = applyMention(c.draft, at, Math.min(caret, c.draft.length), path);
+    store.setDraft(tabId, next.text);
+    setCaret(next.caret);
+    requestAnimationFrame(() => {
+      ref.current?.focus();
+      ref.current?.setSelectionRange(next.caret, next.caret);
+    });
+  };
 
   const runBuiltin = (name: BuiltinCommand, args: string) => {
     if (name === "btw" && !args) {
@@ -128,7 +172,6 @@ export function Composer({ tab, isActive }: { tab: Tab; isActive: boolean }) {
     }
     store.setDraft(tabId, "");
     if (name === "clear") void store.newConversation(tabId);
-    else if (name === "compact") store.send(tabId, { text: args ? `/compact ${args}` : "/compact", images: [] });
     else if (name === "btw") store.askSide(tabId, args);
     else if (name === "model") {
       // Cualquier nombre vale: `--model` acepta los alias y los nombres completos, así que
@@ -148,39 +191,86 @@ export function Composer({ tab, isActive }: { tab: Tab; isActive: boolean }) {
   const submit = () => {
     const text = c.draft;
     if (!text.trim() && c.images.length === 0) return;
-    const action = slashAction(text, commands.terminal);
+    const action = slashAction(text, commands);
     if (action.kind === "builtin") return runBuiltin(action.name, action.args);
-    if (action.kind === "terminalOnly") {
-      store.notice(tabId, "info", t("chat.terminalOnly", { name: action.name }));
-      return;
-    }
+    if (action.kind === "console") return openInConsole(text.trim());
     store.send(tabId, { text, images: c.images });
     store.setDraft(tabId, "");
     for (let i = c.images.length - 1; i >= 0; i--) store.removeImage(tabId, i);
   };
 
-  const pick = (name: string, builtin: boolean) => {
-    if (builtin) return runBuiltin(name as BuiltinCommand, "");
-    // Uno del agente se escribe para que la persona le agregue argumentos.
-    store.setDraft(tabId, `/${name} `);
+  /**
+   * Un comando que solo existe en la consola (`/resume`, `/rewind`, `/config`…): se pasa la
+   * tab a la consola, con la misma sesión, y se escribe ahí apenas la TUI arranca. Así
+   * ninguno queda fuera de alcance aunque el chat no tenga cómo mostrarlo.
+   */
+  const openInConsole = (line: string) => {
+    store.setDraft(tabId, "");
+    void switchToTerminal(tab).then(() => sendWhenReady(tabId, line)).catch(console.error);
+  };
+
+  const pick = (entry: SlashEntry) => {
+    if (entry.kind === "app") return runBuiltin(entry.name as BuiltinCommand, "");
+    // Sin argumentos no hay nada más que escribir: se corre ya, como en la TUI.
+    if (!entry.argumentHint) {
+      if (entry.kind === "console") return openInConsole(`/${entry.name}`);
+      store.setDraft(tabId, "");
+      store.send(tabId, { text: `/${entry.name}`, images: [] });
+      return;
+    }
+    // Con argumentos se deja escrito para completarlos.
+    store.setDraft(tabId, `/${entry.name} `);
     ref.current?.focus();
   };
 
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.nativeEvent.isComposing) return;
-    if (menu.length > 0) {
-      if (e.key === "ArrowDown") { e.preventDefault(); setMenuIndex((i) => (i + 1) % menu.length); return; }
-      if (e.key === "ArrowUp") { e.preventDefault(); setMenuIndex((i) => (i - 1 + menu.length) % menu.length); return; }
+    if (options > 0) {
+      if (e.key === "ArrowDown") { e.preventDefault(); setMenuIndex((i) => (i + 1) % options); return; }
+      if (e.key === "ArrowUp") { e.preventDefault(); setMenuIndex((i) => (i - 1 + options) % options); return; }
       if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey)) {
         e.preventDefault();
-        const entry = menu[menuIndex]!;
-        pick(entry.name, entry.builtin);
+        if (menu.length > 0) pick(menu[Math.min(menuIndex, menu.length - 1)]!);
+        else pickFile(fileMenu[Math.min(menuIndex, fileMenu.length - 1)]!);
         return;
       }
-      if (e.key === "Escape") { e.preventDefault(); store.setDraft(tabId, ""); return; }
+      if (e.key === "Escape") {
+        e.preventDefault();
+        if (menu.length > 0) store.setDraft(tabId, "");
+        else if (at) setMentionClosed(at.start);
+        return;
+      }
+    }
+    // Shift+Tab: el modo de permisos, como en Claude Code.
+    if (e.key === "Tab" && e.shiftKey) {
+      e.preventDefault();
+      store.setMode(tabId, nextMode(c.mode));
+      return;
+    }
+    // ↑ en la primera línea y ↓ en la última recorren lo ya mandado, como en la TUI; en
+    // el medio de un texto de varias líneas mueven el cursor como siempre.
+    if ((e.key === "ArrowUp" || e.key === "ArrowDown") && !e.altKey && !e.ctrlKey && !e.metaKey) {
+      const el = e.currentTarget;
+      const up = e.key === "ArrowUp";
+      const edge = up ? !el.value.slice(0, el.selectionStart).includes("\n") : !el.value.slice(el.selectionEnd).includes("\n");
+      const history = promptHistory(useChatStore.getState().get(tabId).chat.items);
+      if (edge && history.length > 0 && (up || histPos !== null)) {
+        e.preventDefault();
+        if (histPos === null) beforeHistory.current = c.draft;
+        const pos = up ? Math.max(0, (histPos ?? history.length) - 1) : histPos! + 1;
+        if (pos >= history.length) {
+          setHistPos(null);
+          store.setDraft(tabId, beforeHistory.current);
+        } else {
+          setHistPos(pos);
+          store.setDraft(tabId, history[pos]!);
+        }
+        return;
+      }
     }
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
+      setHistPos(null);
       submit();
     }
     if (e.key === "Escape" && busy) {
@@ -211,11 +301,11 @@ export function Composer({ tab, isActive }: { tab: Tab; isActive: boolean }) {
   const [known, setKnown] = useState<{ id: string; name: string | null }[]>([]);
   useEffect(() => {
     let stale = false;
-    chatModels(tab.accountId ?? null)
+    chatModels(tab.accountId ?? null, tab.agentId)
       .then((list) => { if (!stale) setKnown(list); })
       .catch(console.error);
     return () => { stale = true; };
-  }, [tab.accountId]);
+  }, [tab.accountId, tab.agentId]);
   const models = useMemo(
     () => modelChoices(known, loadSeenModels(tab.cwd)),
     // `c.info`: al llegar el `init` puede haber aparecido un modelo nuevo en la lista.
@@ -267,7 +357,7 @@ export function Composer({ tab, isActive }: { tab: Tab; isActive: boolean }) {
   // conversación para liberar contexto" como etiqueta es una frase, no una opción.
   const moreItems: DropdownItem[] = [
     { id: "btw", label: twoLines(t("chat.btw"), t("chat.cmd.btw")), onSelect: () => runBuiltin("btw", "") },
-    { id: "compact", label: twoLines(t("chat.compact"), t("chat.cmd.compact")), onSelect: () => runBuiltin("compact", "") },
+    { id: "compact", label: twoLines(t("chat.compact"), t("chat.cmd.compact")), onSelect: () => store.send(tabId, { text: "/compact", images: [] }) },
     { id: "clear", label: twoLines(t("chat.newConversation"), t("chat.cmd.clear")), onSelect: () => runBuiltin("clear", "") },
   ];
 
@@ -288,20 +378,58 @@ export function Composer({ tab, isActive }: { tab: Tab; isActive: boolean }) {
     <div className="shrink-0 bg-white dark:bg-surface">
       <div className="relative w-full px-5 lg:px-8 pt-1 pb-3 flex flex-col gap-1.5">
         {menu.length > 0 && (
-          <div role="listbox" className="absolute left-5 lg:left-8 right-5 lg:right-8 max-w-md bottom-full mb-1 z-20 max-h-72 overflow-y-auto
+          <div role="listbox" className="absolute left-5 lg:left-8 right-5 lg:right-8 max-w-2xl bottom-full mb-1 z-20 max-h-80 overflow-y-auto
             rounded-lg border border-gray-200 dark:border-white/10 bg-white dark:bg-surface-raised shadow-xl py-1">
             {menu.map((entry, i) => (
               <Button key={entry.name} variant="custom" role="option" aria-selected={i === menuIndex}
+                ref={i === menuIndex ? (el: HTMLElement | null) => el?.scrollIntoView({ block: "nearest" }) : undefined}
                 onMouseEnter={() => setMenuIndex(i)}
-                onClick={() => pick(entry.name, entry.builtin)}
+                onClick={() => pick(entry)}
+                title={entry.description || undefined}
                 className={`w-full flex items-center gap-2 px-3 h-8 text-left text-[12px]
                   ${i === menuIndex ? "bg-accent-50 dark:bg-accent-500/15" : ""}`}>
-                <span className="font-mono text-gray-800 dark:text-gray-100">/{entry.name}</span>
-                <span className="truncate text-[11px] text-gray-400 dark:text-white/35">
-                  {entry.builtin ? t(`chat.cmd.${entry.name}`) : t("chat.cmd.agent")}
+                <span className="shrink-0 font-mono text-gray-800 dark:text-gray-100">/{entry.name}</span>
+                {entry.argumentHint && (
+                  <span className="shrink-0 max-w-[40%] truncate font-mono text-[11px] text-gray-400 dark:text-white/30">
+                    {entry.argumentHint}
+                  </span>
+                )}
+                <span className="min-w-0 flex-1 truncate text-[11px] text-gray-500 dark:text-white/45">
+                  {entry.kind === "app" ? t(`chat.cmd.${entry.name}`) : entry.description || t("chat.cmd.agent")}
                 </span>
+                {entry.kind === "console" && (
+                  <span className="shrink-0 px-1.5 rounded text-[10px] bg-gray-100 text-gray-500 dark:bg-white/10 dark:text-white/50">
+                    {t("chat.cmd.console")}
+                  </span>
+                )}
               </Button>
             ))}
+          </div>
+        )}
+
+        {menu.length === 0 && fileMenu.length > 0 && (
+          <div role="listbox" className="absolute left-5 lg:left-8 right-5 lg:right-8 max-w-2xl bottom-full mb-1 z-20 max-h-80 overflow-y-auto
+            rounded-lg border border-gray-200 dark:border-white/10 bg-white dark:bg-surface-raised shadow-xl py-1">
+            {fileMenu.map((path, i) => {
+              const dir = path.endsWith("/");
+              const trimmed = dir ? path.slice(0, -1) : path;
+              const cut = trimmed.lastIndexOf("/");
+              return (
+                <Button key={path} variant="custom" role="option" aria-selected={i === menuIndex}
+                  ref={i === menuIndex ? (el: HTMLElement | null) => el?.scrollIntoView({ block: "nearest" }) : undefined}
+                  onMouseEnter={() => setMenuIndex(i)}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => pickFile(path)}
+                  className={`w-full flex items-center gap-2 px-3 h-7 text-left text-[12px]
+                    ${i === menuIndex ? "bg-accent-50 dark:bg-accent-500/15" : ""}`}>
+                  <span className="shrink-0 w-3 text-center text-gray-400 dark:text-white/35">{dir ? "▸" : "·"}</span>
+                  <span className="shrink-0 font-mono text-gray-800 dark:text-gray-100">{trimmed.slice(cut + 1)}{dir ? "/" : ""}</span>
+                  <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-gray-400 dark:text-white/35">
+                    {cut >= 0 ? trimmed.slice(0, cut + 1) : ""}
+                  </span>
+                </Button>
+              );
+            })}
           </div>
         )}
 
@@ -353,7 +481,13 @@ export function Composer({ tab, isActive }: { tab: Tab; isActive: boolean }) {
           <textarea
             ref={ref}
             value={c.draft}
-            onChange={(e) => store.setDraft(tabId, e.target.value)}
+            onChange={(e) => {
+              store.setDraft(tabId, e.target.value);
+              setCaret(e.target.selectionStart);
+              setHistPos(null);
+              if (mentionClosed !== null && !e.target.value.startsWith("@", mentionClosed)) setMentionClosed(null);
+            }}
+            onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
             onKeyDown={onKeyDown}
             onPaste={onPaste}
             placeholder={busy ? t("chat.placeholderBusy") : t("chat.placeholder")}
@@ -394,14 +528,14 @@ export function Composer({ tab, isActive }: { tab: Tab; isActive: boolean }) {
                 </Button>
               } />
             )}
-            <Dropdown open={modeOpen} onOpenChange={setModeOpen} items={modeItems} placement="top-start" minWidth={320}
+            {caps.modes && <Dropdown open={modeOpen} onOpenChange={setModeOpen} items={modeItems} placement="top-start" minWidth={320}
               aria-label={t("chat.mode.label")}
               trigger={
                 <Button variant="custom" className={`${chip} max-w-44 ${MODE_TONE[c.mode]}`}>
                   <span className="truncate">{t(`chat.mode.${c.mode}`)}</span>
                   <ChevronDownIcon className="w-3 h-3 opacity-50" />
                 </Button>
-              } />
+              } />}
             {/* Compactar y empezar de nuevo son de una vez cada muchas: ocupando lugar fijo
                 le ganaban el espacio al modelo y al modo, que son los que se miran siempre. */}
             <Dropdown open={moreOpen} onOpenChange={setMoreOpen} items={moreItems} placement="top-start"
@@ -413,6 +547,11 @@ export function Composer({ tab, isActive }: { tab: Tab; isActive: boolean }) {
               } />
 
             <span className="flex-1" />
+
+            <ContextMeter
+              use={{ used: c.context?.used ?? null, window: c.context?.window ?? loadContextWindow(c.info?.model ?? c.model) }}
+              onOpen={() => store.send(tabId, { text: "/context", images: [] })}
+            />
 
             <span className="hidden sm:flex items-center gap-1 mr-1 text-[10.5px] text-gray-400 dark:text-white/30">
               <Kbd>/</Kbd> {t("chat.hintCommands")}

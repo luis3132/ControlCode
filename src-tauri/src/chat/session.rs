@@ -26,7 +26,7 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use crate::terminal::containment::ProcessGroup;
 
 use super::launch::command_for;
-use super::parse::{self, ChatEvent};
+use super::parse::ChatEvent;
 
 /// Lo que el frontend resuelve antes de cada turno: la cuenta, los pasos previos y la
 /// sesión, igual que `Terminal.tsx` antes de lanzar la TUI.
@@ -34,6 +34,9 @@ use super::parse::{self, ChatEvent};
 #[serde(rename_all = "camelCase")]
 pub struct ChatTurn {
     pub tab_id: String,
+    /// Qué CLI corre el turno (`claude-code`, `opencode`, `codex`…). Sin él, Claude Code.
+    #[serde(default)]
+    pub agent_id: Option<String>,
     pub cwd: String,
     /// La sesión de la tab. Con `resume` se continúa; sin él, se crea con este id.
     pub session_id: String,
@@ -265,6 +268,8 @@ pub fn start<R: Runtime>(
     turn: ChatTurn,
     program: std::ffi::OsString,
     args: Vec<String>,
+    harness: super::dialect::Harness,
+    extra_env: HashMap<String, String>,
 ) -> Result<(), String> {
     if !valid_tab_id(&turn.tab_id) {
         return Err(format!("'{}' no es un id de tab", turn.tab_id));
@@ -291,7 +296,10 @@ pub fn start<R: Runtime>(
         let mut cmd = command_for(&program, &args, &turn.prelaunch);
         cmd.current_dir(&turn.cwd)
             .envs(&turn.env)
-            .stdin(Stdio::piped())
+            .envs(&extra_env)
+            // Solo Claude Code recibe el mensaje por stdin; las demás lo llevan en los
+            // argumentos, y un stdin abierto hace que alguna se quede esperando más.
+            .stdin(if harness == super::dialect::Harness::Claude { Stdio::piped() } else { Stdio::null() })
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
@@ -308,8 +316,9 @@ pub fn start<R: Runtime>(
         let tab_id = turn.tab_id.clone();
         let side = turn.side;
         let line = user_line(&turn.content);
+        let dialect = harness.dialect(turn.model.clone());
         tokio::spawn(async move {
-            run(app, tab_id, side, child, line, stdin, stdout, stderr).await;
+            run(app, tab_id, side, child, line, stdin, stdout, stderr, dialect).await;
         });
     }
     Ok(())
@@ -325,6 +334,7 @@ async fn run<R: Runtime>(
     stdin: Option<tokio::process::ChildStdin>,
     stdout: Option<tokio::process::ChildStdout>,
     stderr: Option<tokio::process::ChildStderr>,
+    mut dialect: Box<dyn super::dialect::Dialect>,
 ) {
     let name = event_name(&tab_id);
 
@@ -369,7 +379,7 @@ async fn run<R: Runtime>(
                     if batch.is_empty() {
                         since = tokio::time::Instant::now();
                     }
-                    push_merged(&mut batch, parse::parse_line(&l));
+                    push_merged(&mut batch, dialect.line(&l));
                 }
                 Ok(None) => {}
                 // Se cerró stdout (o falló la lectura): lo que quede sale y se termina.
@@ -386,6 +396,11 @@ async fn run<R: Runtime>(
     }
 
     let code = child.wait().await.ok().and_then(|s| s.code());
+    // El cierre de las CLIs que no lo mandan solas, con lo juntado en el camino.
+    let last = dialect.finish(code);
+    if !last.is_empty() {
+        let _ = app.emit(&name, ChatEnvelope::Events { events: last, side });
+    }
     let stderr = err_task.await.unwrap_or_default();
     // Sacarlo del registro corre el `Drop` del grupo: barre lo que el turno dejó andando.
     let stopped = live().remove(&live_key(&tab_id, side)).map(|l| l.stopped).unwrap_or(true);

@@ -507,3 +507,25 @@ mod repo_and_watch {
         assert!(changed.git && changed.dirs.is_empty());
     }
 }
+
+/// Lo que se sugiere con `@`: carpetas con `/`, rutas con `/` en todas las plataformas, y
+/// sin lo que ignora `.gitignore`, `.git` ni `node_modules`.
+#[test]
+fn las_menciones_listan_el_proyecto_sin_lo_ignorado() {
+    use std::fs;
+    let root = std::env::temp_dir().join(format!("cc-mention-{}", uuid::Uuid::new_v4()));
+    fs::create_dir_all(root.join("src/ui")).unwrap();
+    fs::create_dir_all(root.join(".git")).unwrap();
+    fs::create_dir_all(root.join("node_modules/x")).unwrap();
+    fs::create_dir_all(root.join("dist")).unwrap();
+    fs::write(root.join(".gitignore"), "dist/\n").unwrap();
+    fs::write(root.join("src/ui/App.tsx"), "").unwrap();
+    fs::write(root.join("README.md"), "").unwrap();
+    fs::write(root.join("dist/out.js"), "").unwrap();
+    fs::write(root.join("node_modules/x/i.js"), "").unwrap();
+
+    let files = super::search::list_files(&root, 100);
+    assert_eq!(files, [".gitignore", "README.md", "src/", "src/ui/", "src/ui/App.tsx"]);
+    assert_eq!(super::search::list_files(&root, 2).len(), 2, "respeta el tope");
+    let _ = fs::remove_dir_all(&root);
+}

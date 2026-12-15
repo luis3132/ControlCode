@@ -114,6 +114,16 @@ export function reduceChat(state: ChatState, event: ChatEvent): ChatState {
           output: event.outputTokens ?? state.usage?.output ?? null,
         },
       };
+    case "context":
+      // Lo usado lo dice cada mensaje; la ventana, el cierre del turno: cada uno pisa solo
+      // lo que trae.
+      return {
+        ...state,
+        context: {
+          used: event.used ?? state.context?.used ?? null,
+          window: event.window ?? state.context?.window ?? null,
+        },
+      };
     case "status":
       return { ...state, status: event.status };
     case "retry":
