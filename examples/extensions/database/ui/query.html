@@ -1,0 +1,113 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <link rel="stylesheet" href="app.css" />
+    <link rel="stylesheet" href="query.css" />
+  </head>
+  <body class="mode-sql">
+    <header class="top">
+      <button class="picker" id="picker" data-title="connection"></button>
+      <nav class="tabs" id="modes" role="tablist">
+        <button data-mode="sql" role="tab"><span data-icon="query"></span><span data-t="sql"></span></button>
+        <button data-mode="table" role="tab" id="table-mode" hidden><span data-icon="table"></span><span id="table-name"></span></button>
+      </nav>
+      <span class="spacer"></span>
+    </header>
+
+    <!-- SQL -->
+    <section class="editor only-sql" id="sql-pane">
+      <div class="code" id="code">
+        <div class="gutter mono" id="gutter" aria-hidden="true"></div>
+        <div class="code-area">
+          <pre class="mono" id="hl" aria-hidden="true"></pre>
+          <textarea class="mono" id="sql" spellcheck="false" autocomplete="off" autocapitalize="off" wrap="off" placeholder="SELECT * FROM …"></textarea>
+        </div>
+      </div>
+      <div class="editor-bar">
+        <button class="primary" id="run"><span data-icon="play"></span><span data-t="run"></span><kbd class="on-primary">Ctrl ↵</kbd></button>
+        <span id="ro-slot"></span>
+        <span class="spacer"></span>
+        <button class="ghost" id="history-btn"><span data-icon="history"></span><span data-t="history"></span><span data-icon="caret"></span></button>
+      </div>
+    </section>
+    <div class="splitter only-sql" id="splitter" role="separator" aria-orientation="horizontal"></div>
+
+    <!-- Tabla -->
+    <section class="table-bar only-table" id="table-pane">
+      <label class="where-box">
+        <span class="kw mono">WHERE</span>
+        <input id="where" class="mono" data-ph="where" autocomplete="off" spellcheck="false" />
+        <button class="icon-btn sm" id="clear-filter" data-title="clearFilter" data-icon="close" hidden></button>
+      </label>
+      <button id="filter"><span data-icon="filter"></span><span data-t="filter"></span></button>
+      <span class="spacer"></span>
+      <span class="tag ro-badge" id="ro-badge" hidden><span data-icon="lock"></span><span data-t="noPkShort"></span></span>
+      <button id="add-row"><span data-icon="plus"></span><span data-t="addRow"></span></button>
+      <button class="icon-btn" id="reload" data-title="refresh" data-icon="refresh"></button>
+    </section>
+
+    <main class="results only-data" id="results"></main>
+
+    <section class="inspector only-data" id="inspector" hidden>
+      <header>
+        <span class="col" id="cell-col"></span>
+        <span class="type mono" id="cell-type"></span>
+        <span class="spacer"></span>
+        <button class="ghost" id="set-null" hidden data-t="setNull"></button>
+        <button class="ghost" id="copy"><span data-icon="copy"></span><span data-t="copy"></span></button>
+        <button class="icon-btn sm" id="close-inspector" data-title="close" data-icon="close"></button>
+      </header>
+      <pre class="mono" id="cell-value"></pre>
+    </section>
+
+    <footer class="status only-data" id="status">
+      <span id="stats"></span>
+      <span class="spacer"></span>
+      <span class="hint" id="hint"></span>
+      <span class="pager only-table">
+        <button class="icon-btn sm" id="prev" data-icon="prev"></button>
+        <span id="page"></span>
+        <button class="icon-btn sm" id="next" data-icon="next"></button>
+      </span>
+    </footer>
+
+    <!-- Una conexión, nueva o para editar -->
+    <section class="form-page only-connection" id="form-page">
+      <form class="card" id="form" autocomplete="off">
+        <header>
+          <button type="button" class="icon-btn" id="back" data-title="back" data-icon="back"></button>
+          <div>
+            <h1 id="form-title"></h1>
+            <p class="muted small" data-t="formHint"></p>
+          </div>
+        </header>
+        <div class="engines" id="engines" role="radiogroup"></div>
+        <div class="fields">
+          <label class="wide"><span data-t="name"></span><input name="name" required /></label>
+          <label class="net host"><span data-t="host"></span><input name="host" /></label>
+          <label class="net port"><span data-t="port"></span><input name="port" inputmode="numeric" pattern="[0-9]*" maxlength="5" /></label>
+          <label class="net"><span data-t="user"></span><input name="user" /></label>
+          <label class="net"><span data-t="password"></span><input name="password" type="password" autocomplete="new-password" /></label>
+          <label class="net wide"><span><span data-t="database"></span> <span class="faint" data-t="optional"></span></span><input name="database" /></label>
+          <div class="net wide" id="ssl-slot"></div>
+          <label class="file wide"><span data-t="file"></span><input name="file" class="mono" data-ph="filePh" /></label>
+        </div>
+        <div class="picks" id="picks" hidden>
+          <div class="picks-head"><span data-icon="docker"></span><span data-t="fromDocker"></span><span class="muted small" data-t="fromDockerHint"></span></div>
+          <div class="picks-list" id="picks-list"></div>
+        </div>
+        <div id="test-result"></div>
+        <footer>
+          <span id="delete-slot"></span>
+          <span class="spacer"></span>
+          <button type="button" class="ghost" id="test"><span data-icon="plug"></span><span data-t="test"></span></button>
+          <button type="button" id="cancel" data-t="cancel"></button>
+          <button type="submit" class="primary" data-t="save"></button>
+        </footer>
+      </form>
+    </section>
+
+    <script type="module" src="query.js"></script>
+  </body>
+</html>

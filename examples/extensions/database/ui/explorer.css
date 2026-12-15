@@ -1,0 +1,240 @@
+body {
+  font-size: 12.5px;
+}
+.toolbar {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 8px 6px 6px 8px;
+  flex: none;
+}
+.toolbar .grow {
+  flex: 1;
+  margin-right: 4px;
+}
+.toolbar input {
+  height: 26px;
+  font-size: 12px;
+}
+.install {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 8px 6px;
+  padding: 6px 8px;
+  border-radius: var(--radius);
+  font-size: 11.5px;
+  background: var(--accent-soft);
+  color: var(--fg);
+}
+.install.failed {
+  background: color-mix(in srgb, var(--bad) 14%, transparent);
+}
+.scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 2px 0 16px;
+}
+
+/* ---- árbol ---- */
+.row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 6px 0 calc(6px + var(--depth, 0) * 14px);
+  margin: 0 4px;
+  border-radius: 5px;
+  cursor: pointer;
+  user-select: none;
+  white-space: nowrap;
+}
+.row:hover {
+  background: var(--hover);
+}
+.row:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 70%, transparent);
+}
+.row.current {
+  background: var(--accent-soft);
+}
+.row .twisty {
+  display: inline-flex;
+  width: 12px;
+  height: 12px;
+  color: var(--faint);
+  transition: transform 0.12s;
+  flex: none;
+}
+.row .twisty svg {
+  width: 100%;
+  height: 100%;
+}
+.row.open > .twisty {
+  transform: rotate(90deg);
+}
+.row .kind {
+  color: var(--muted);
+  width: 14px;
+  height: 14px;
+}
+.row .kind.view {
+  color: color-mix(in srgb, var(--accent) 80%, var(--muted));
+}
+.row .name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+.row.conn {
+  height: 30px;
+  margin-top: 2px;
+}
+.row.conn .name {
+  font-weight: 600;
+}
+.row.conn .where {
+  color: var(--faint);
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+  flex: 1;
+}
+.row .count {
+  margin-left: auto;
+  padding-left: 8px;
+  color: var(--faint);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.row mark {
+  background: color-mix(in srgb, var(--accent) 28%, transparent);
+  color: inherit;
+  border-radius: 2px;
+}
+/* Las acciones aparecen al pasar por encima, tapando lo que haya a la derecha. */
+.row .actions {
+  display: none;
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  gap: 1px;
+  padding-left: 12px;
+  background: linear-gradient(to right, transparent, var(--row-bg, var(--bg)) 12px);
+}
+.row:hover .actions,
+.row:focus-within .actions {
+  display: flex;
+}
+.row:hover {
+  --row-bg: color-mix(in srgb, var(--fg) 6%, var(--bg));
+}
+.note {
+  padding: 4px 8px 4px calc(26px + var(--depth, 0) * 14px);
+  color: var(--faint);
+  font-size: 11.5px;
+}
+.conn-error {
+  margin: 2px 8px 6px 30px;
+  padding: 6px 8px;
+  border-radius: var(--radius);
+  font-size: 11.5px;
+  color: var(--fg);
+  background: color-mix(in srgb, var(--bad) 10%, transparent);
+  border: 1px solid color-mix(in srgb, var(--bad) 25%, transparent);
+  word-break: break-word;
+}
+.conn-error button {
+  margin-top: 6px;
+  height: 22px;
+  font-size: 11.5px;
+}
+.skeleton {
+  height: 8px;
+  margin: 9px 12px 9px calc(28px + var(--depth, 0) * 14px);
+  border-radius: 4px;
+  background: linear-gradient(90deg, var(--hover), var(--press), var(--hover));
+  background-size: 200% 100%;
+  animation: shimmer 1.2s infinite linear;
+}
+.skeleton.short {
+  width: 45%;
+}
+@keyframes shimmer {
+  to {
+    background-position: -200% 0;
+  }
+}
+
+/* ---- Docker ---- */
+.docker {
+  margin-top: 12px;
+  border-top: 1px solid var(--line-soft);
+  padding-top: 6px;
+}
+.section-head {
+  display: flex;
+  width: calc(100% - 8px);
+  margin: 0 4px;
+  height: 26px;
+  padding: 0 6px;
+  gap: 6px;
+  justify-content: flex-start;
+  border: none;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.section-head .twisty {
+  width: 12px;
+  height: 12px;
+  color: var(--faint);
+  transition: transform 0.12s;
+}
+.section-head[aria-expanded="true"] .twisty {
+  transform: rotate(90deg);
+}
+.section-head .count {
+  margin-left: auto;
+  font-weight: 500;
+  letter-spacing: 0;
+  color: var(--faint);
+}
+.suggestion {
+  cursor: default;
+  height: 34px;
+}
+.suggestion.can {
+  cursor: pointer;
+}
+.suggestion .text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.25;
+  flex: 1;
+}
+.suggestion .text .sub {
+  color: var(--faint);
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.suggestion:not(.can) .name {
+  color: var(--muted);
+}
+.suggestion .actions button {
+  height: 22px;
+  padding: 0 8px;
+  font-size: 11.5px;
+}
+.empty-state {
+  padding: 24px 12px;
+}

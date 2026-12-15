@@ -1,0 +1,32 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <link rel="stylesheet" href="app.css" />
+    <link rel="stylesheet" href="explorer.css" />
+  </head>
+  <body>
+    <div class="toolbar">
+      <label class="search grow">
+        <span data-icon="search"></span>
+        <input id="filter" data-ph="filterTables" autocomplete="off" spellcheck="false" />
+      </label>
+      <button class="icon-btn" id="add" data-title="add" data-icon="plus"></button>
+      <button class="icon-btn" id="refresh" data-title="refresh" data-icon="refresh"></button>
+    </div>
+    <div class="install" id="install" hidden><span class="spinner"></span><span id="install-text"></span></div>
+    <div class="scroll">
+      <div id="tree" class="tree" role="tree"></div>
+      <div id="empty" hidden></div>
+      <section id="docker-section" class="docker" hidden>
+        <button class="section-head" id="docker-toggle">
+          <span class="twisty" data-icon="chevron"></span>
+          <span data-t="docker"></span>
+          <span class="count" id="docker-count"></span>
+        </button>
+        <div id="docker"></div>
+      </section>
+    </div>
+    <script type="module" src="explorer.js"></script>
+  </body>
+</html>

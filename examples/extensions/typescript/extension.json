@@ -1,0 +1,35 @@
+{
+  "id": "controlcode.typescript",
+  "name": "TypeScript / JavaScript",
+  "version": "0.1.0",
+  "engine": "^1.0",
+  "description": "Errors while you type, autocomplete, types on hover, go to definition and formatting for TypeScript and JavaScript, through typescript-language-server. Your agents get the same diagnostics.",
+  "contributes": {
+    "languages": [
+      {
+        "id": "typescript",
+        "name": "TypeScript / JavaScript",
+        "documents": [
+          { "languageId": "typescript", "extensions": [".ts", ".mts", ".cts"] },
+          { "languageId": "typescriptreact", "extensions": [".tsx"] },
+          { "languageId": "javascript", "extensions": [".js", ".mjs", ".cjs"] },
+          { "languageId": "javascriptreact", "extensions": [".jsx"] }
+        ],
+        "server": { "command": "node", "args": ["${extensionDir}/server.mjs"] },
+        "rootMarkers": ["tsconfig.json", "jsconfig.json", "package.json"],
+        "root": "nearest",
+        "initializationOptions": {
+          "preferences": {
+            "includeCompletionsForModuleExports": true,
+            "includeCompletionsWithInsertText": true,
+            "importModuleSpecifierPreference": "shortest"
+          }
+        },
+        "settings": {
+          "typescript": { "inlayHints": { "includeInlayParameterNameHints": "none" } },
+          "javascript": { "inlayHints": { "includeInlayParameterNameHints": "none" } }
+        }
+      }
+    ]
+  }
+}

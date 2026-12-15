@@ -1,0 +1,161 @@
+{
+  "id": "controlcode.docker",
+  "name": "Docker",
+  "version": "0.1.0",
+  "engine": "^1.0",
+  "description": "Containers, images, volumes and Docker Hub. You and your agents manage the same Docker, and you see what they do live.",
+  "backend": {
+    "command": "node",
+    "args": ["${extensionDir}/backend.mjs"],
+    "scope": "global"
+  },
+  "contributes": {
+    "mcp": {
+      "server": "docker",
+      "tools": [
+        {
+          "name": "ps",
+          "description": "List Docker containers with their state, image, ports and Compose project. Running ones only unless all=true.",
+          "readOnly": true,
+          "inputSchema": {
+            "type": "object",
+            "properties": { "all": { "type": "boolean", "description": "Include stopped containers" } }
+          }
+        },
+        {
+          "name": "logs",
+          "description": "Read a container's logs (stdout and stderr). Use it to find out why a container fails.",
+          "readOnly": true,
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "container": { "type": "string", "description": "Name or id" },
+              "tail": { "type": "integer", "description": "Last N lines (default 200, max 2000)" },
+              "since": { "type": "string", "description": "Only after this, e.g. 10m, 1h, or an RFC 3339 time" },
+              "grep": { "type": "string", "description": "Only lines that contain this text (case-insensitive)" }
+            },
+            "required": ["container"]
+          }
+        },
+        {
+          "name": "inspect",
+          "description": "Details of a container: state, exit code, health, restart count, ports, mounts, networks, environment variable names and command.",
+          "readOnly": true,
+          "inputSchema": {
+            "type": "object",
+            "properties": { "container": { "type": "string", "description": "Name or id" } },
+            "required": ["container"]
+          }
+        },
+        {
+          "name": "stats",
+          "description": "CPU, memory, network and disk use of running containers, right now.",
+          "readOnly": true
+        },
+        {
+          "name": "images",
+          "description": "List local Docker images with tag, size and age.",
+          "readOnly": true
+        },
+        {
+          "name": "start",
+          "description": "Start a stopped container.",
+          "inputSchema": {
+            "type": "object",
+            "properties": { "container": { "type": "string" } },
+            "required": ["container"]
+          }
+        },
+        {
+          "name": "stop",
+          "description": "Stop a running container.",
+          "inputSchema": {
+            "type": "object",
+            "properties": { "container": { "type": "string" } },
+            "required": ["container"]
+          }
+        },
+        {
+          "name": "restart",
+          "description": "Restart a container.",
+          "inputSchema": {
+            "type": "object",
+            "properties": { "container": { "type": "string" } },
+            "required": ["container"]
+          }
+        },
+        {
+          "name": "remove",
+          "description": "Delete a container. Its writable layer is lost; named volumes are kept.",
+          "destructive": true,
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "container": { "type": "string" },
+              "force": { "type": "boolean", "description": "Stop it first if it is running" }
+            },
+            "required": ["container"]
+          }
+        },
+        {
+          "name": "run",
+          "description": "Create and start a container in the background from an image (pulled if missing).",
+          "timeoutSecs": 900,
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "image": { "type": "string", "description": "e.g. postgres:17-alpine" },
+              "name": { "type": "string" },
+              "ports": { "type": "array", "items": { "type": "string" }, "description": "host:container, e.g. 5432:5432" },
+              "env": { "type": "object", "additionalProperties": { "type": "string" } },
+              "volumes": { "type": "array", "items": { "type": "string" }, "description": "volume-or-path:/path/in/container" },
+              "command": { "type": "array", "items": { "type": "string" }, "description": "Overrides the image's command" }
+            },
+            "required": ["image"]
+          }
+        },
+        {
+          "name": "exec",
+          "description": "Run a command inside a running container and return its output (non-interactive, 2 minute limit).",
+          "destructive": true,
+          "timeoutSecs": 150,
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "container": { "type": "string" },
+              "command": { "type": "array", "items": { "type": "string" }, "description": "e.g. [\"psql\", \"-U\", \"postgres\", \"-c\", \"select 1\"]" }
+            },
+            "required": ["container", "command"]
+          }
+        },
+        {
+          "name": "pull",
+          "description": "Download an image from Docker Hub or another registry.",
+          "timeoutSecs": 900,
+          "inputSchema": {
+            "type": "object",
+            "properties": { "image": { "type": "string", "description": "e.g. redis:7-alpine" } },
+            "required": ["image"]
+          }
+        },
+        {
+          "name": "search_hub",
+          "description": "Search Docker Hub for images, with stars, pulls and whether they are official.",
+          "readOnly": true,
+          "inputSchema": {
+            "type": "object",
+            "properties": { "query": { "type": "string" } },
+            "required": ["query"]
+          }
+        }
+      ]
+    },
+    "commands": [
+      { "id": "prune-images", "title": "Docker: delete dangling images" },
+      { "id": "stop-all", "title": "Docker: stop every running container" }
+    ],
+    "views": [
+      { "id": "manager", "title": "Docker", "entry": "ui/index.html", "location": "tab", "icon": "ui/icon.svg", "zone": "left" }
+    ]
+  }
+}

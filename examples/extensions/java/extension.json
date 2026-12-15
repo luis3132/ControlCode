@@ -1,0 +1,44 @@
+{
+  "id": "controlcode.java",
+  "name": "Java",
+  "version": "0.1.0",
+  "engine": "^1.0",
+  "description": "Errors while you type, autocomplete, types on hover, go to definition and formatting for Java (Maven, Gradle or plain folders), through Eclipse JDT Language Server. Your agents get the same diagnostics. Needs Java 21 or newer.",
+  "contributes": {
+    "languages": [
+      {
+        "id": "java",
+        "name": "Java",
+        "documents": [{ "languageId": "java", "extensions": [".java"] }],
+        "server": { "command": "node", "args": ["${extensionDir}/server.mjs"] },
+        "rootMarkers": ["pom.xml", "build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts", ".project"],
+        "root": "outermost",
+        "initializationOptions": {
+          "settings": {
+            "java": {
+              "autobuild": { "enabled": true },
+              "import": { "maven": { "enabled": true }, "gradle": { "enabled": true } },
+              "configuration": { "updateBuildConfiguration": "automatic" },
+              "format": { "enabled": true },
+              "signatureHelp": { "enabled": true },
+              "completion": { "importOrder": ["java", "javax", "org", "com"] },
+              "inlayHints": { "parameterNames": { "enabled": "none" } }
+            }
+          },
+          "extendedClientCapabilities": { "classFileContentsSupport": false, "progressReportProvider": false }
+        },
+        "settings": {
+          "java": {
+            "autobuild": { "enabled": true },
+            "import": { "maven": { "enabled": true }, "gradle": { "enabled": true } },
+            "configuration": { "updateBuildConfiguration": "automatic" },
+            "format": { "enabled": true },
+            "signatureHelp": { "enabled": true },
+            "completion": { "importOrder": ["java", "javax", "org", "com"] },
+            "inlayHints": { "parameterNames": { "enabled": "none" } }
+          }
+        }
+      }
+    ]
+  }
+}

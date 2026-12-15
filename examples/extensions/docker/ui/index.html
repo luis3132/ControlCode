@@ -1,0 +1,79 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <link rel="stylesheet" href="/_/base.css" />
+    <link rel="stylesheet" href="app.css" />
+  </head>
+  <body>
+    <header class="top">
+      <div class="brand">
+        <span class="whale" data-icon="whale"></span>
+        <strong>Docker</strong>
+        <span class="engine muted" id="engine"></span>
+      </div>
+      <nav class="pages" id="pages"></nav>
+      <input class="filter" id="filter" type="search" autocomplete="off" />
+    </header>
+
+    <div class="banner" id="banner" hidden>
+      <span id="banner-text"></span>
+      <button id="retry"></button>
+    </div>
+
+    <main>
+      <section class="page" data-page="containers">
+        <div class="toolbar">
+          <label class="check"><input type="checkbox" id="only-running" /> <span data-t="onlyRunning"></span></label>
+          <span class="spacer"></span>
+          <span class="muted small" id="containers-summary"></span>
+        </div>
+        <div class="split">
+          <div class="list" id="containers"></div>
+          <aside class="detail" id="detail" hidden></aside>
+        </div>
+      </section>
+
+      <section class="page" data-page="images">
+        <div class="toolbar">
+          <input id="pull-input" class="grow" autocomplete="off" />
+          <button class="primary" id="pull-button" data-t="pull"></button>
+        </div>
+        <div id="pulls"></div>
+        <div class="list" id="images"></div>
+      </section>
+
+      <section class="page" data-page="volumes">
+        <div class="list" id="volumes"></div>
+      </section>
+
+      <section class="page" data-page="hub">
+        <form class="toolbar" id="hub-form">
+          <input id="hub-input" class="grow" autocomplete="off" />
+          <button class="primary" data-t="search"></button>
+        </form>
+        <div id="hub-pulls"></div>
+        <div class="cards" id="hub"></div>
+      </section>
+    </main>
+
+    <dialog id="run-dialog">
+      <form method="dialog" id="run-form">
+        <h2 data-t="runTitle"></h2>
+        <label><span data-t="image"></span><input name="image" required /></label>
+        <label><span data-t="name"></span><input name="name" data-ph="optional" /></label>
+        <label><span data-t="ports"></span><input name="ports" placeholder="8080:80, 5432:5432" /></label>
+        <label><span data-t="env"></span><textarea name="env" rows="3" placeholder="KEY=value"></textarea></label>
+        <label><span data-t="volumes"></span><input name="volumes" placeholder="data:/var/lib/data" /></label>
+        <label><span data-t="command"></span><input name="command" data-ph="optional" /></label>
+        <div class="actions">
+          <button type="button" id="run-cancel" data-t="cancel"></button>
+          <button class="primary" data-t="run"></button>
+        </div>
+      </form>
+    </dialog>
+
+    <div class="toasts" id="toasts"></div>
+    <script src="app.js"></script>
+  </body>
+</html>

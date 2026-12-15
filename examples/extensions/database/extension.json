@@ -1,0 +1,80 @@
+{
+  "id": "controlcode.database",
+  "name": "Database",
+  "version": "0.1.0",
+  "engine": "^1.0",
+  "description": "PostgreSQL, MySQL/MariaDB and SQLite. Browse and edit your data, run SQL, and let your agents read the real schema and data instead of guessing.",
+  "backend": {
+    "command": "node",
+    "args": ["${extensionDir}/backend.mjs"],
+    "scope": "global"
+  },
+  "permissions": ["secrets"],
+  "contributes": {
+    "mcp": {
+      "server": "db",
+      "tools": [
+        {
+          "name": "connections",
+          "description": "List the user's database connections (name, engine, host or file, and whether the last attempt failed), plus databases running in Docker that are not added yet. Call this first to know the connection names.",
+          "readOnly": true,
+          "inputSchema": { "type": "object", "properties": {} }
+        },
+        {
+          "name": "schema",
+          "description": "Read the real schema of a database: its tables and views, and for each table its columns (type, NULL, default), primary key, foreign keys and indexes. Small databases come whole; on big ones pass table. Use it before writing SQL or code that touches the database.",
+          "readOnly": true,
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "connection": { "type": "string", "description": "Connection name, as connections lists it. Optional if there is only one." },
+              "schema": { "type": "string", "description": "Schema (Postgres) or database (MySQL). Default: public / the connection's database." },
+              "table": { "type": "string", "description": "Only this table, in detail. Accepts schema.table." }
+            }
+          }
+        },
+        {
+          "name": "query",
+          "description": "Run a read-only SQL query and get the rows as a table. It runs in a READ ONLY transaction, so it cannot change anything; use execute for that. Returns at most max_rows rows and says when there are more.",
+          "readOnly": true,
+          "timeoutSecs": 120,
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "connection": { "type": "string", "description": "Connection name. Optional if there is only one." },
+              "sql": { "type": "string", "description": "One SELECT (or WITH, SHOW, EXPLAIN…)." },
+              "params": { "type": "array", "description": "Values for $1, $2… (Postgres) or ? (MySQL, SQLite)." },
+              "max_rows": { "type": "integer", "description": "Default 50, max 2000." },
+              "timeout_s": { "type": "number", "description": "Cancel after this many seconds (default 30)." }
+            },
+            "required": ["sql"]
+          }
+        },
+        {
+          "name": "execute",
+          "description": "Run SQL that changes the database: INSERT, UPDATE, DELETE, CREATE, ALTER, DROP… Returns the affected rows. The user sees what you ran in the Database view.",
+          "destructive": true,
+          "timeoutSecs": 300,
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "connection": { "type": "string", "description": "Connection name. Optional if there is only one." },
+              "sql": { "type": "string", "description": "The statement(s). Several separated by ; work on Postgres and SQLite (without params)." },
+              "params": { "type": "array", "description": "Values for $1, $2… (Postgres) or ? (MySQL, SQLite)." },
+              "timeout_s": { "type": "number", "description": "Cancel after this many seconds (default 60)." }
+            },
+            "required": ["sql"]
+          }
+        }
+      ]
+    },
+    "commands": [
+      { "id": "refresh", "title": "Reconnect and look for databases in Docker" },
+      { "id": "disconnect-all", "title": "Close all connections" }
+    ],
+    "views": [
+      { "id": "explorer", "title": "Databases", "entry": "ui/explorer.html", "location": "sidebar", "icon": "ui/icon.svg", "zone": "left" },
+      { "id": "query", "title": "Database", "entry": "ui/query.html", "location": "tab", "icon": "ui/icon.svg" }
+    ]
+  }
+}
