@@ -270,6 +270,7 @@ pub(crate) fn launch_planned(app: &AppHandle, db: &DbConnection, task: Task) -> 
         allowed.push(orchestration_tool_name(crate::ipc::mcp::ASK_TOOL));
         // Mirar subprocesos y leer sus logs, sí; lanzarlos o pararlos lo aprueba la persona.
         allowed.extend(crate::ipc::mcp::process_read_tool_names());
+        allowed.extend(crate::ipc::mcp::lsp_tool_names());
         if can_delegate {
             allowed.push(orchestration_tool_name("task_add"));
         }

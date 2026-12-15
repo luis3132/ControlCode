@@ -4,7 +4,7 @@ import { addPage, bringToFront, detachPage, heirOf, isFront, movePage, pagesOf, 
 import { useTabsStore } from "@/features/tabs/store";
 import {
   baseName, comparablePath, findExisting, nextActiveAfterClose, toPersisted, transientToReplace,
-  type AndroidView, type BrowserView, type DiffView, type FileView, type IosView, type ViewOwner, type ViewTab,
+  type AndroidView, type BrowserView, type DiffView, type ExtensionView, type FileView, type IosView, type ViewOwner, type ViewTab,
 } from "@/features/tabs/viewTabs";
 import { isMarkdownPath, prefersMarkdownPreview } from "@/features/editor/markdown";
 import { isInside, remapPath } from "@/features/explorer/paths";
@@ -41,6 +41,8 @@ interface ViewTabsState {
   openAndroid: (cwd: string, opts?: { activate?: boolean }) => string;
   /** Lo mismo, con la vista de los simuladores y iPhone. */
   openIos: (cwd: string, opts?: { activate?: boolean }) => string;
+  /** Una pantalla de una extensión en `cwd`: la que ya está abierta, o una nueva. */
+  openExtension: (cwd: string, extensionId: string, viewId: string, title: string) => string;
   keepMounted: (id: string) => void;
   activateView: (id: string) => void;
   /** Volver a la terminal. */
@@ -49,6 +51,7 @@ interface ViewTabsState {
   updateView: (
     id: string,
     patch: Partial<Omit<FileView, "kind" | "id">> | Partial<Omit<BrowserView, "kind" | "id">> | Partial<Omit<AndroidView, "kind" | "id">> | Partial<Omit<IosView, "kind" | "id">>
+      | Partial<Omit<ExtensionView, "kind" | "id">>
   ) => void;
   /** Un archivo o carpeta cambió de lugar: las tabs de lo que estaba ahí lo siguen. */
   retargetPath: (from: string, to: string) => void;
@@ -240,6 +243,17 @@ export const useViewTabsStore = create<ViewTabsState>((set, get) => {
         activeViewId: activate ? view.id : s.activeViewId,
         keepMountedIds: activate ? s.keepMountedIds : [...s.keepMountedIds, view.id],
       }));
+      return view.id;
+    },
+
+    openExtension: (cwd, extensionId, viewId, title) => {
+      const existing = findExisting(get().views, { kind: "extension", cwd, extensionId, viewId });
+      if (existing) {
+        get().activateView(existing.id);
+        return existing.id;
+      }
+      const view: ExtensionView = { kind: "extension", cwd, extensionId, viewId, id: crypto.randomUUID(), title };
+      set((s) => ({ views: [...s.views, view], activeViewId: view.id }));
       return view.id;
     },
 

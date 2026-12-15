@@ -32,6 +32,7 @@ import { AppExitListener } from "@/app/AppExitListener";
 import { SyncRunner } from "@/features/sync/SyncRunner";
 import { UpdateNotifier } from "@/features/updates/UpdateNotifier";
 import { ApprovalToast } from "@/features/runs/ApprovalToast";
+import { ExtensionsHost } from "@/features/extensions/ExtensionsHost";
 import { BackgroundAgents } from "@/features/background/BackgroundAgents";
 import { SlidesOverlay } from "@/features/slides/SlidesOverlay";
 import type { ShellOutletContext } from "@/app/shellContext";
@@ -232,6 +233,8 @@ export function AppShell() {
       <ResizeHandles />
       <AppExitListener />
       <SyncRunner />
+      {/* Los eventos de las extensiones y sus vistas laterales. */}
+      <ExtensionsHost />
       {/* Los avisos de la esquina, apilados: un permiso pendiente arriba de la versión
           nueva, sin taparse entre ellos. */}
       <div data-over-page-children className="fixed bottom-4 right-4 z-40 flex flex-col items-end gap-2 pointer-events-none

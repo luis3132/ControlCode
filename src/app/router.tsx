@@ -10,6 +10,7 @@ import { MarketplacePage } from "@/features/marketplace/MarketplacePage";
 import { RegistriesPage } from "@/features/marketplace/RegistriesPage";
 import { ForgePage } from "@/features/forge/ForgePage";
 import { ProcessesPage } from "@/features/processes/ProcessesPage";
+import { ExtensionsPage } from "@/features/extensions/ExtensionsPage";
 
 export const router = createHashRouter([
   {
@@ -27,6 +28,7 @@ export const router = createHashRouter([
       { path: "processes", element: <ProcessesPage /> },
       { path: "marketplace", element: <MarketplacePage /> },
       { path: "marketplace/registries", element: <RegistriesPage /> },
+      { path: "extensions", element: <ExtensionsPage /> },
     ],
   },
 ]);

@@ -5,6 +5,8 @@ import { indentWithTab } from "@codemirror/commands";
 import { basicSetup } from "codemirror";
 import { useTheme } from "neogestify-ui-components";
 
+import { lspSupport } from "@/features/lsp/codemirror";
+
 import { changeGutter, setBaseline, type ChangeGutterLabels } from "./changeGutter";
 import { editorTheme, languageFor } from "./codemirror";
 
@@ -25,8 +27,11 @@ export interface EditorHandle {
  * Pasarlo como prop controlada obligaría a copiar el archivo entero en cada tecla, y en un
  * archivo de miles de líneas eso se siente al escribir.
  */
-export function CodeEditor({ path, doc, onDirty, onSave, reveal, handleRef, baseline, changeLabels }: {
+export function CodeEditor({ path, cwd, doc, onDirty, onSave, reveal, handleRef, baseline, changeLabels }: {
   path: string;
+  /** La carpeta del workspace de la tab: decide qué extensiones de lenguaje atienden el
+   *  archivo. Sin ella, el editor no habla con ningún servidor. */
+  cwd?: string;
   doc: string;
   onDirty: () => void;
   onSave: () => void;
@@ -40,6 +45,7 @@ export function CodeEditor({ path, doc, onDirty, onSave, reveal, handleRef, base
   const viewRef = useRef<EditorView | null>(null);
   const themeSlot = useRef(new Compartment());
   const languageSlot = useRef(new Compartment());
+  const lspSlot = useRef(new Compartment());
   const { theme } = useTheme();
   const callbacks = useRef({ onDirty, onSave });
   callbacks.current = { onDirty, onSave };
@@ -64,6 +70,7 @@ export function CodeEditor({ path, doc, onDirty, onSave, reveal, handleRef, base
           }])),
           themeSlot.current.of(editorTheme(theme === "dark")),
           languageSlot.current.of([]),
+          lspSlot.current.of([]),
           EditorView.updateListener.of((update) => {
             if (update.docChanged && !update.transactions.some((tr) => tr.annotation(External))) {
               callbacks.current.onDirty();
@@ -103,6 +110,12 @@ export function CodeEditor({ path, doc, onDirty, onSave, reveal, handleRef, base
     });
     return () => { stale = true; };
   }, [path]);
+
+  // Un archivo nuevo es otro documento para el servidor: el soporte se rehace entero, y el
+  // anterior le avisa que lo cerró.
+  useEffect(() => {
+    viewRef.current?.dispatch({ effects: lspSlot.current.reconfigure(cwd ? lspSupport({ cwd, path }) : []) });
+  }, [path, cwd]);
 
   useEffect(() => {
     viewRef.current?.dispatch({ effects: themeSlot.current.reconfigure(editorTheme(theme === "dark")) });

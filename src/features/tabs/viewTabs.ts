@@ -1,5 +1,6 @@
 /**
- * Las tabs que no son agentes: un archivo, un diff, un navegador o un dispositivo Android o iOS.
+ * Las tabs que no son agentes: un archivo, un diff, un navegador, un dispositivo Android o iOS,
+ * o una pantalla de una extensión.
  *
  * Viven en la misma barra que los agentes porque son la misma forma de trabajar —abrir
  * algo al lado de lo que está haciendo el agente y volver con un click—, pero NO son
@@ -97,7 +98,16 @@ export interface IosView extends ViewBase {
   udid?: string | null;
 }
 
-export type ViewTab = FileView | DiffView | BrowserView | AndroidView | IosView;
+/** Una pantalla de una extensión (ver `features/extensions`): su HTML, en un iframe aislado. */
+export interface ExtensionView extends ViewBase {
+  kind: "extension";
+  extensionId: string;
+  viewId: string;
+  /** Lo que la vista guardó con `controlcode.state.set()`: vuelve al reabrirla. */
+  state?: unknown;
+}
+
+export type ViewTab = FileView | DiffView | BrowserView | AndroidView | IosView | ExtensionView;
 
 /** Qué muestra una tab, sin su identidad. `Omit` a secas no reparte sobre la unión. */
 export type ViewTarget = ViewTab extends infer V ? (V extends ViewTab ? Omit<V, "id" | "title"> : never) : never;
@@ -148,6 +158,10 @@ export function findExisting(views: ViewTab[], wanted: ViewTarget): ViewTab | un
     // El dispositivo es uno solo por workspace: lo comparten la persona y sus agentes.
     if (v.kind === "android" && wanted.kind === "android") return true;
     if (v.kind === "ios" && wanted.kind === "ios") return true;
+    // Cada pantalla de una extensión, una vez por workspace.
+    if (v.kind === "extension" && wanted.kind === "extension") {
+      return v.extensionId === wanted.extensionId && v.viewId === wanted.viewId;
+    }
     // Navegadores puede haber varios a propósito: dos pantallas del mismo proyecto.
     return false;
   });
@@ -238,13 +252,13 @@ export function viewLabels(views: ViewTab[]): Map<string, { title: string; hint:
   const clashKey = (v: ViewTab) => `${v.kind}:${v.title}`;
   const byTitle = new Map<string, ViewTab[]>();
   for (const v of views) {
-    if (v.kind === "browser" || v.kind === "android" || v.kind === "ios") continue;
+    if (!("path" in v)) continue;
     const list = byTitle.get(clashKey(v)) ?? [];
     list.push(v);
     byTitle.set(clashKey(v), list);
   }
   for (const v of views) {
-    if (v.kind === "browser" || v.kind === "android" || v.kind === "ios") {
+    if (!("path" in v)) {
       out.set(v.id, { title: v.title, hint: null });
       continue;
     }

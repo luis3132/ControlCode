@@ -1,6 +1,29 @@
 # Extensiones
 
-> Diseño, no implementado todavía. Estado: borrador para revisar.
+> Diseño completo. **Fases 1 y 2 implementadas**; el resto, pendiente. Para escribir una extensión con lo que ya hay, ver la [guía](extensiones-guia.md).
+
+## Estado
+
+| Parte | Estado |
+|---|---|
+| Manifest, registro por workspace, `ccode ext` (`dev`, `list`, `enable`, `disable`, `remove`, `logs`, `restart`, `run`) | Hecho (`src-tauri/src/extensions/`) |
+| Backend supervisado: JSON-RPC por stdio, timeouts, cancelación, 3 caídas → "falló", relanzar al cambiar sus archivos, apagado por inactividad | Hecho |
+| `mcp` con `server` (`ccode mcp --ext`) y con `external`, en Claude Code, OpenCode, Codex, Gemini y las tareas de la flota de Claude Code y OpenCode | Hecho |
+| `commands` | Hecho. Se corren desde la página de extensiones y `ccode ext run`; la app no tiene paleta de comandos todavía. |
+| API del host: `workspace.info`, `storage`, `fs`, `secrets`, `ui.notify`, `ui.badge`, `ui.openView`, `ui/emit`, `log` | Hecho. El resto de la sección 6 (`editor`, `processes`, `agents`, `git`, `browser`, `extensions`, `events`), pendiente. |
+| Permisos `fs:workspace:read`, `fs:workspace:write` y `secrets` | Hecho. Los demás llegan con sus grupos de la API. |
+| `ccext://`, iframes aislados, `window.controlcode`, tema, vistas `tab` y `sidebar`, página de gestión | Hecho. Verificado en WebKitGTK con `cargo run --example ccext_probe`; falta en WebView2 y WKWebView. |
+| Confirmar permisos al instalar, extensiones de workspace, `activation`, `settings`, `${setting:…}`/`${secret:…}`, `dynamicTools`, `uiConnect`, aprobación propia de `destructive` | Pendiente |
+| Botones de las vistas en las barras (`icon`, `zone`, `tint`), globos (`ui.badge`) y `ui.openView` | Hecho |
+| `languages` (fase de lenguajes): cliente LSP (`src-tauri/src/lsp/`), subrayados, autocompletado, hover, definición y formato en el editor, panel Problemas, tools `lsp_*` y `ccode lsp` | Hecho, con extensiones de ejemplo para TS/JS, Rust y Java. Falta renombrar, code actions, `didChangeWatchedFiles` y `workspace/applyEdit`. |
+| Resto de fases | Pendiente |
+
+Diferencias con el diseño de abajo, decididas al implementar:
+
+- El backend se lanza siempre en la primera llamada (tool, comando o vista). `activation` todavía no existe.
+- `localStorage` no funciona en las vistas: el iframe sin `allow-same-origin` no tiene origen propio. Se guarda con `controlcode.state` o `host.storage`.
+- Para que una vista lea sus archivos y cargue `<script type="module">`, `ccext://` responde con `Access-Control-Allow-Origin: *`. Solo sirve `ui/`, que no tiene nada secreto.
+- Ninguna tool de una extensión se aprueba sola en ningún agente (Codex deja pasar las `readOnly`).
 
 ## 1. Objetivo
 

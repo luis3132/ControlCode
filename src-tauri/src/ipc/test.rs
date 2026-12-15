@@ -443,7 +443,11 @@ fn una_tab_ve_el_navegador_y_una_tarea_ademas_el_broker() {
     let android = offered.iter().filter(|n| n.contains("__android_")).count();
     // Igual las de iOS, fuera de macOS.
     let ios = offered.iter().filter(|n| n.contains("__ios_")).count();
-    assert_eq!(browser.len() + orchestration.len() + git.len() + process.len() + canvas.len() + android + ios + 1, offered.len());
+    // Las de lenguaje: todas se ofrecen y se aprueban solas (solo le preguntan al servidor).
+    let lsp = super::mcp::lsp_tool_names();
+    assert!(lsp.iter().all(|n| offered.contains(n)), "{lsp:?}");
+    assert!(lsp.iter().all(|n| super::mcp::auto_approved(n.trim_start_matches("mcp__controlcode__"))));
+    assert_eq!(browser.len() + orchestration.len() + git.len() + process.len() + canvas.len() + lsp.len() + android + ios + 1, offered.len());
 }
 
 /// Usar el teléfono como una persona se aprueba solo, como el navegador. Lo que no vuelve

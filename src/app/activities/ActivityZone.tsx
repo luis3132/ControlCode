@@ -6,7 +6,7 @@ import { create } from "zustand";
 import { Badge, Button, CloseIcon, IconReset, Tooltip } from "neogestify-ui-components";
 
 import { beginActivityDrag, useActivityDrag } from "@/app/activities/drag";
-import { arrange, type Zone } from "@/app/activities/model";
+import { arrange, unplaced, type Zone } from "@/app/activities/model";
 import { useActivities, zoneOf, type Activity, type ActivityContext } from "@/app/activities/registry";
 import { hideActivity, moveActivity, togglePanel, useOpenPanel } from "@/app/activities/sides";
 import { shortcutForPath } from "@/app/shortcuts";
@@ -193,14 +193,15 @@ export function ActivityLayer() {
   const { t } = useTranslation();
   const menu = useMenu((s) => s.menu);
   const activities = useActivities((s) => s.activities);
-  const hidden = useActivities((s) => s.placement.hidden);
+  const placement = useActivities((s) => s.placement);
   const reset = useActivities((s) => s.reset);
   const drag = useActivityDrag((s) => s.drag);
 
   const items = (): ContextMenuItem[] => {
     const id = menu?.id ?? null;
     const at = id ? zoneOf(id)?.replace("End", "") : null;
-    const back = activities.filter((a) => hidden.includes(a.id));
+    const out = new Set(unplaced(activities, placement));
+    const back = activities.filter((a) => out.has(a.id));
     return [
       ...(id
         ? [
