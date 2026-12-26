@@ -4,7 +4,7 @@
   "version": "2.3.0",
   "identifier": "com.luis.controlcode",
   "build": {
-    "beforeDevCommand": "bun run dev",
+    "beforeDevCommand": "bun scripts/dev.mjs",
     "devUrl": "http://localhost:1420",
     "beforeBuildCommand": "bun run build && bun run stage-cli",
     "frontendDist": "../dist"
