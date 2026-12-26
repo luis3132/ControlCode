@@ -2147,6 +2147,20 @@ mod otras_tuis {
         assert_eq!(fin.tokens_out, Some(88 + 3));
     }
 
+    /// Líneas recortadas de una corrida real de la 2.6.7: las tools MCP van adentro de
+    /// `execute`, y la tarjeta tiene que decir cuál fue.
+    #[test]
+    fn opencode_2_dice_que_tool_uso_adentro_de_execute() {
+        let agent = adapter_for("opencode").unwrap();
+        let eventos = run(
+            agent.as_ref(),
+            r#"{"type":"tool_use","sessionID":"ses_1","part":{"type":"tool","id":"toolu_1","tool":"execute","state":{"status":"completed","input":{"code":"return 1"},"output":"ok","metadata":{"metadata":{"toolCalls":[{"tool":"controlcode.browser_tabs","status":"completed"},{"tool":"controlcode.browser_tabs","status":"completed"}]}}}}}
+{"type":"error","sessionID":"ses_1","error":{"type":"provider.no-route","message":"Model unavailable: x/y"}}"#,
+        );
+        assert!(eventos.iter().any(|e| matches!(e, AgentEvent::Tool { label, .. } if label == "execute(controlcode.browser_tabs)")));
+        assert_eq!(agent.finish(None, 1).error.as_deref(), Some("Model unavailable: x/y"));
+    }
+
     #[test]
     fn opencode_un_error_de_la_api_es_el_motivo() {
         let agent = adapter_for("opencode").unwrap();

@@ -131,6 +131,21 @@ fn tool_event(name: &str, input: &Value) -> AgentEvent {
     AgentEvent::Tool { label: tool_label(&name, &input), name }
 }
 
+/// La etiqueta de un `execute` de OpenCode 2 (Code Mode), que es por donde llama a las tools
+/// MCP: `execute(controlcode.browser_tabs)`. `None` si no es uno, o si no llamó a ninguna.
+pub(crate) fn code_mode_label(part: &Value) -> Option<String> {
+    if part.get("tool").and_then(Value::as_str) != Some("execute") {
+        return None;
+    }
+    let mut names: Vec<&str> = Vec::new();
+    for call in part.pointer("/state/metadata/metadata/toolCalls").and_then(Value::as_array)? {
+        if let Some(name) = call.get("tool").and_then(Value::as_str).filter(|n| !names.contains(n)) {
+            names.push(name);
+        }
+    }
+    (!names.is_empty()).then(|| format!("execute({})", names.join(", ")))
+}
+
 /// Un texto del agente: queda como su respuesta y, si tiene algo, se muestra.
 fn text_event(tally: &mut Tally, text: &str) -> Option<AgentEvent> {
     let text = text.trim();
@@ -255,7 +270,10 @@ impl HeadlessAgent for OpenCode {
             Some("tool_use") => {
                 let name = part.get("tool").and_then(Value::as_str).unwrap_or("tool");
                 let input = part.pointer("/state/input").cloned().unwrap_or(Value::Null);
-                out.push(tool_event(name, &input));
+                out.push(match code_mode_label(&part) {
+                    Some(label) => AgentEvent::Tool { label, name: name.to_string() },
+                    None => tool_event(name, &input),
+                });
             }
             Some("step_finish") => {
                 let tokens = part.get("tokens").cloned().unwrap_or(Value::Null);

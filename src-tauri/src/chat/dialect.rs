@@ -20,7 +20,7 @@ use std::collections::HashSet;
 use serde_json::{json, Value};
 
 use crate::runs::activity::tool_label;
-use crate::runs::adapters::normalize_tool;
+use crate::runs::adapters::{code_mode_label, normalize_tool};
 
 use super::parse::{self, clip, ChatEvent, MAX_RESULT_CHARS};
 use super::session::ChatTurn;
@@ -182,7 +182,7 @@ pub fn chat_tool(name: &str, input: &Value) -> (String, Value) {
             out.insert("todos".into(), Value::Array(todos(input)));
             "TodoWrite".to_string()
         }
-        "task" | "agent" => "Task".to_string(),
+        "task" | "agent" | "subagent" => "Task".to_string(),
         "websearch" | "web_search" | "google_web_search" | "searchweb" => "WebSearch".to_string(),
         "fetchurl" => "WebFetch".to_string(),
         _ => canonical,
@@ -284,7 +284,11 @@ impl Dialect for OpenCodeDialect {
                 let name = str_at(&part, "/tool").unwrap_or("tool");
                 let input = part.pointer("/state/input").cloned().unwrap_or(Value::Null);
                 if self.seen.insert(id.clone()) {
-                    out.push(tool_use(&id, name, &input));
+                    let mut event = tool_use(&id, name, &input);
+                    if let (ChatEvent::ToolUse { label, .. }, Some(used)) = (&mut event, code_mode_label(&part)) {
+                        *label = used;
+                    }
+                    out.push(event);
                 }
                 match str_at(&part, "/state/status") {
                     Some("completed") => out.push(tool_result(&id, str_at(&part, "/state/output").unwrap_or(""), false)),
