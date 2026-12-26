@@ -633,6 +633,7 @@ pub(super) fn opencode_sessions(cwd: &str, profile: Option<&Path>) -> Vec<Openco
     // listaría las sesiones de la cuenta del sistema y el título saldría cruzado.
     if let Some(dir) = profile {
         command.env("XDG_DATA_HOME", dir);
+        command.args(crate::agents::opencode_launch_args());
     }
     // Con plazo: esta función corre en el camino de cerrar una tab, y un `opencode`
     // colgado no puede dejar a la app esperándolo para siempre.

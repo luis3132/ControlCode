@@ -13,6 +13,7 @@ pub(super) struct ProfileSpec {
     pub(super) login_command: &'static str,
     pub(super) marker: &'static str,
     pub(super) label_path: &'static [&'static str],
+    pub(super) credentials_db: Option<&'static str>,
 }
 
 lazy_static::lazy_static! {
@@ -31,6 +32,7 @@ lazy_static::lazy_static! {
                 login_command: p.login_command,
                 marker: p.marker,
                 label_path: p.label_path,
+                credentials_db: p.credentials_db,
             })
         })
         .collect();
@@ -79,6 +81,9 @@ pub(super) fn system_marker_root(spec: &ProfileSpec, home: &Path, default_dir: &
 /// dentro de la TUI, fuera del alcance de la app, y puede caducar o rehacerse sin que nos
 /// enteremos. El disco es la única fuente que no puede quedar desactualizada.
 pub(super) fn read_identity(dir: &Path, spec: &ProfileSpec) -> (bool, Option<String>) {
+    if spec.credentials_db.is_some_and(|db| has_credentials(&dir.join(db))) {
+        return (true, None);
+    }
     let marker = dir.join(spec.marker);
     let Ok(raw) = std::fs::read_to_string(&marker) else {
         return (false, None);
@@ -105,4 +110,16 @@ pub(super) fn read_identity(dir: &Path, spec: &ProfileSpec) -> (bool, Option<Str
         Some(label) => (true, Some(label.to_string())),
         None => (false, None),
     }
+}
+
+/// ¿La base de OpenCode 2 tiene alguna credencial guardada? Se abre de solo lectura y no se
+/// lee ninguna: solo si hay filas.
+fn has_credentials(db: &Path) -> bool {
+    use rusqlite::{Connection, OpenFlags};
+    if !db.is_file() {
+        return false;
+    }
+    Connection::open_with_flags(db, OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .and_then(|conn| conn.query_row("SELECT EXISTS(SELECT 1 FROM credential)", [], |r| r.get(0)))
+        .unwrap_or(false)
 }
