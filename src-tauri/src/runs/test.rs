@@ -1392,6 +1392,25 @@ fn sin_verbose_igual_salen_los_modelos() {
     assert_eq!(modelos[1].toolcall, None, "sin metadatos no se inventa la capacidad");
 }
 
+/// Recorte de `opencode api get /api/model` de la 2.6.7.
+#[test]
+fn opencode_2_cruza_la_lista_con_los_datos_de_su_api() {
+    let api = r#"{"location":{"directory":"/h"},"data":[
+{"id":"claude-haiku-5-5","providerID":"anthropic","name":"Claude Haiku 5.5","capabilities":{"tools":true},
+ "cost":[{"tier":{"type":"context","size":100000},"input":0.5,"output":2.5},{"input":0.1,"output":0.5}],"limit":{"context":432000}},
+{"id":"deepseek-r1:8b","providerID":"ollama","name":"deepseek-r1:8b","capabilities":{"tools":false},"cost":[],"limit":{"context":0}}]}"#;
+    let list = "anthropic/claude-haiku-5-5\nollama/deepseek-r1:8b\nzai/glm-5\n";
+    let modelos = roster::parse_opencode_2_models(list, api);
+    assert_eq!(modelos.len(), 3);
+    assert_eq!(modelos[0].name.as_deref(), Some("Claude Haiku 5.5"));
+    assert_eq!((modelos[0].cost_in, modelos[0].cost_out), (Some(0.1), Some(0.5)), "el precio sin tramo");
+    assert_eq!((modelos[0].context, modelos[0].toolcall), (Some(432_000), Some(true)));
+    assert_eq!((modelos[1].cost_in, modelos[1].context, modelos[1].toolcall), (None, None, Some(false)));
+    assert_eq!(modelos[2].toolcall, None, "la API no lo trajo");
+
+    assert_eq!(roster::parse_opencode_2_models(list, "").len(), 3, "sin la API quedan los ids");
+}
+
 #[test]
 fn ollama_list_da_los_nombres_sin_la_cabecera() {
     assert_eq!(roster::parse_ollama_list(OLLAMA_LIST), ["qwen2.5-coder:14b", "gemma4:e4b", "glm-5.1:cloud"]);
