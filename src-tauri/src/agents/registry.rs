@@ -56,6 +56,8 @@ pub struct ProfileDef {
     /// Ruta de claves dentro de ese JSON hasta el identificador de la cuenta. Vacío = esa
     /// TUI no expone quién está logueado y solo se puede saber SI lo está.
     pub label_path: &'static [&'static str],
+    /// Base SQLite (relativa al perfil) con las credenciales, si la TUI las guarda en una.
+    pub credentials_db: Option<&'static str>,
 }
 
 /// Cómo recibe una TUI el servidor MCP que le enchufa la app (el navegador y la
@@ -76,7 +78,8 @@ pub enum McpStyle {
     /// que se **fusiona** con la del usuario en vez de reemplazarla —verificado con
     /// `opencode debug config`: sobreviven su modelo, sus proveedores y sus otros MCP—, y
     /// las tools le llegan con el nombre del servidor de prefijo:
-    /// `controlcode_browser_click`. (OpenCode.)
+    /// `controlcode_browser_click`. Desde la 2 hace falta además `--standalone` (ver
+    /// [`crate::agents::opencode_launch_args`]). (OpenCode.)
     OpencodeConfig,
     /// `-c clave=valor` sobre su `config.toml` (`mcp_servers.controlcode.*`), que pisa
     /// solo esas claves para este lanzamiento: el config del usuario queda como está. La
@@ -112,8 +115,8 @@ pub struct ModelAlias {
 pub enum ModelSource {
     /// Una lista fija de alias.
     Aliases(&'static [ModelAlias]),
-    /// Se le pregunta al binario con `opencode models --verbose`, que trae proveedor,
-    /// precio, contexto y si el modelo puede usar herramientas.
+    /// Se le pregunta al binario (`opencode models --verbose`, o `opencode api` desde la
+    /// 2), que dice proveedor, precio, contexto y si el modelo puede usar herramientas.
     OpencodeModels,
     /// No se sabe listarlos.
     Unknown,
@@ -176,6 +179,7 @@ pub const AGENTS: &[AgentDef] = &[
             // Existe desde el primer arranque, así que su MERA existencia no prueba
             // login; `oauthAccount.emailAddress` sí, y de paso es lo que se muestra.
             label_path: &["oauthAccount", "emailAddress"],
+            credentials_db: None,
         }),
         resume: Some("--resume {session}"),
         sessions: SessionSource::ClaudeProjects,
@@ -206,6 +210,7 @@ pub const AGENTS: &[AgentDef] = &[
             login_command: "codex login",
             marker: "auth.json",
             label_path: &[],
+            credentials_db: None,
         }),
         resume: Some("resume {session}"),
         sessions: SessionSource::CodexRollouts,
@@ -228,6 +233,8 @@ pub const AGENTS: &[AgentDef] = &[
             login_command: "opencode auth login",
             marker: "opencode/auth.json",
             label_path: &[],
+            // La 2 ya no escribe `auth.json`: las pasa a la tabla `credential`.
+            credentials_db: Some("opencode/opencode.db"),
         }),
         resume: Some("--session {session}"),
         sessions: SessionSource::ProcessQuery,

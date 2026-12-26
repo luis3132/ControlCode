@@ -55,6 +55,57 @@ pub fn version_line(stdout: &[u8], stderr: &[u8]) -> Option<String> {
     })
 }
 
+/// Lo que hay que agregarle a `opencode` para que respete el entorno de este lanzamiento.
+///
+/// Desde la 2 la CLI es un cliente de un servicio compartido (`opencode serve --service`)
+/// que trabaja con SU entorno. Las variables le llegan al cliente, que no las usa, y nada
+/// avisa: sin `OPENCODE_CONFIG_CONTENT` el agente arranca sin las tools, y sin
+/// `XDG_DATA_HOME` una cuenta alternativa lee y escribe en la principal. `--standalone` le
+/// da a cada lanzamiento un servidor propio que hereda su entorno. Verificado con la 2.6.7.
+/// La 1 no conoce la opción, así que ahí no se manda.
+pub fn opencode_launch_args() -> Vec<String> {
+    if opencode_uses_service() {
+        vec!["--standalone".into()]
+    } else {
+        Vec::new()
+    }
+}
+
+/// ¿El `opencode` instalado es la 2 o posterior?
+///
+/// Se recuerda mientras el binario no cambie: se puede actualizar con la app abierta.
+pub fn opencode_uses_service() -> bool {
+    type Seen = (std::path::PathBuf, Option<std::time::SystemTime>, bool);
+    static SEEN: std::sync::Mutex<Option<Seen>> = std::sync::Mutex::new(None);
+
+    let Some(path) = crate::util::find_program("opencode") else { return false };
+    let modified = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
+    if let Some((p, m, uses)) = SEEN.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        if *p == path && *m == modified {
+            return *uses;
+        }
+    }
+    let mut cmd = std::process::Command::new(&path);
+    cmd.arg("--version");
+    let Some(version) = crate::util::output_with_timeout(&mut cmd, VERSION_TIMEOUT)
+        .ok()
+        .and_then(|o| version_line(&o.stdout, &o.stderr))
+    else {
+        return false;
+    };
+    let uses = opencode_has_service(&version);
+    *SEEN.lock().unwrap_or_else(|e| e.into_inner()) = Some((path, modified, uses));
+    uses
+}
+
+/// ¿Esta versión usa el servicio compartido? La 1 escribe `1.18.4`; la 2, `opencode v2.6.7`.
+pub(super) fn opencode_has_service(version: &str) -> bool {
+    version
+        .split_whitespace()
+        .find_map(|word| word.trim_start_matches('v').split('.').next()?.parse::<u32>().ok())
+        .is_some_and(|major| major >= 2)
+}
+
 fn probe_agent(def: &AgentDef) -> AgentInfo {
     // `bash` es la salida de emergencia a una terminal pelada, no una TUI que se instale:
     // se reporta disponible sin sondear. En Windows el binario ni siquiera está en el

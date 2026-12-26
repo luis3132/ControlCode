@@ -112,4 +112,11 @@ describe("appendBrowserMcp con Codex y Gemini", () => {
     expect(once).toBe("gemini --resume x --policy /home/u/.controlcode/mcp/tab-a.gemini.toml");
     expect(appendBrowserMcp(once, gemini)).toBe(once);
   });
+
+  it("OpenCode 2: --standalone va una sola vez", () => {
+    const opencode: TabMcp = { ...codex, extraArgs: ["--standalone"] };
+    const once = appendBrowserMcp("opencode --session x", opencode);
+    expect(once).toBe("opencode --session x --standalone");
+    expect(appendBrowserMcp(once, opencode)).toBe(once);
+  });
 });

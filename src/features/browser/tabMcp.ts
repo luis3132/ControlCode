@@ -83,11 +83,12 @@ const PREVIOUS = new RegExp(
  * ruta, otras tools— se pasa a la de ahora en vez de arrancar con las dos: la vieja apunta
  * a un archivo que el barrido del arranque ya borró.
  */
-/** Lo que agregaron Codex (`-c mcp_servers.controlcode.…`) y Gemini (`--policy` de la
- *  carpeta de la app) en una corrida anterior. */
+/** Lo que agregaron Codex (`-c mcp_servers.controlcode.…`), Gemini (`--policy` de la
+ *  carpeta de la app) y OpenCode 2 (`--standalone`) en una corrida anterior. */
 const PREVIOUS_EXTRA = new RegExp(
   String.raw`\s*-c\s+(?:'mcp_servers\.${SERVER_NAME}\.[^']*'|"mcp_servers\.${SERVER_NAME}\.[^"]*"|mcp_servers\.${SERVER_NAME}\.\S*)`
-  + String.raw`|\s*--policy\s+(?:"[^"]*[/\\]mcp[/\\][^"]*"|'[^']*[/\\]mcp[/\\][^']*'|\S*[/\\]mcp[/\\]\S*)`,
+  + String.raw`|\s*--policy\s+(?:"[^"]*[/\\]mcp[/\\][^"]*"|'[^']*[/\\]mcp[/\\][^']*'|\S*[/\\]mcp[/\\]\S*)`
+  + String.raw`|\s*--standalone(?=\s|$)`,
   "g"
 );
 
