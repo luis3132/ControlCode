@@ -225,6 +225,7 @@ impl OpenCode {
 impl HeadlessAgent for OpenCode {
     fn launch(&self, prompt: &str, model: Option<&str>, _budget_usd: Option<f64>, ctx: &LaunchCtx) -> Launch {
         let mut args: Vec<String> = vec!["run".into(), "--format".into(), "json".into()];
+        args.extend(crate::agents::opencode_launch_args());
         if let Some(m) = model {
             args.push("--model".into());
             args.push(m.into());

@@ -2430,7 +2430,7 @@ pub struct TabMcp {
     /// que el aviso que le pega al agente lo mande a la tool con el nombre que él tiene.
     pub tool_prefix: String,
     /// Argumentos a agregar al comando, uno por elemento (Codex: sus `-c`; Gemini: su
-    /// `--policy`).
+    /// `--policy`; OpenCode 2: `--standalone`).
     pub extra_args: Vec<String>,
 }
 
@@ -2456,7 +2456,8 @@ pub fn chat_mcp(app: &tauri::AppHandle, cwd: &str, tab_id: &str) -> Option<(std:
     Some((path, allowed))
 }
 
-#[tauri::command]
+// `async`: para OpenCode corre su `--version`, y eso no va en el hilo de la ventana.
+#[tauri::command(async)]
 pub fn tab_browser_mcp(
     app: tauri::AppHandle,
     cwd: String,
@@ -2505,6 +2506,7 @@ pub fn tab_browser_mcp(
                 .unwrap_or_else(|_| json!({}));
             crate::extensions::agents::add_to_opencode(&mut config, &extensions);
             mcp.env.insert("OPENCODE_CONFIG_CONTENT".into(), config.to_string());
+            mcp.extra_args = crate::agents::opencode_launch_args();
         }
         McpStyle::CodexConfig => {
             let ccode = crate::ipc::install::source_binary(&app)?;

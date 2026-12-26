@@ -191,3 +191,16 @@ fn las_palabras_salen_de_una_tira_larga() {
     pegada.extend_from_slice(&tira(&LISTA));
     assert_eq!(super::scan_words(&pegada[..]).first().map(String::as_str), Some("Rebooting"));
 }
+
+/// La 2 levanta los MCP desde un servicio compartido y necesita `--standalone`; la 1 no
+/// conoce esa opción y no arrancaría.
+#[test]
+fn opencode_usa_servidor_propio_solo_desde_la_2() {
+    use super::detector::opencode_has_service;
+    assert!(opencode_has_service("opencode v2.6.7"));
+    assert!(opencode_has_service("2.0.0"));
+    assert!(opencode_has_service("v10.1.0"));
+    assert!(!opencode_has_service("1.18.4"));
+    assert!(!opencode_has_service("opencode v1.18.32"));
+    assert!(!opencode_has_service("algo raro"));
+}
