@@ -165,6 +165,14 @@ jobs:
           # La llave PÚBLICA, que la app lleva adentro para verificar lo que baja.
           CC_UPDATER_PUBKEY: ${{ vars.TAURI_UPDATER_PUBKEY }}
 
+      # Sin `bundle.macOS.signingIdentity`, el `.app` sale solo con la firma que el linker le
+      # pone al ejecutable, que no cubre los recursos: al descargarlo, macOS dice que "está
+      # dañado" y no deja abrirlo de ninguna forma. En el runner no se nota (sin cuarentena,
+      # abre igual), así que se verifica acá, antes de publicar.
+      - name: Verificar la firma del .app
+        if: runner.os == 'macOS'
+        run: codesign --verify --deep --strict --verbose=2 "src-tauri/target/${{ matrix.target }}/release/bundle/macos/controlcode.app"
+
       # En macOS el actualizador usa el `.app` comprimido, que el bundler llama igual en las
       # dos arquitecturas (`controlcode.app.tar.gz`): al juntarlos en el release chocarían.
       # Se les pone la versión y la arquitectura, como a los demás instaladores.

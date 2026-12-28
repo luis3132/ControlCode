@@ -41,6 +41,9 @@
       "../skills/controlcode-orchestrator": "skills/controlcode-orchestrator/",
       "../skills/controlcode-extensions": "skills/controlcode-extensions/"
     },
+    "macOS": {
+      "signingIdentity": "-"
+    },
     "linux": {
       "deb": {
         "files": {

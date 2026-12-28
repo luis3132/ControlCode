@@ -207,6 +207,16 @@ bun install
 bun run tauri dev
 ```
 
+### Opening the macOS download
+
+The macOS builds are signed ad hoc, not with an Apple Developer ID, and they aren't notarized, so macOS blocks the first launch of a downloaded copy. Drag the app to **Applications**, try to open it once, then go to **System Settings → Privacy & Security** and click **Open Anyway**.
+
+Releases up to 2.3.1 shipped an incomplete signature, and macOS calls them *damaged* with no way to allow them from Settings. For those, clear the download flag:
+
+```bash
+xattr -dr com.apple.quarantine /Applications/controlcode.app
+```
+
 ### Building a release bundle
 
 ```bash
