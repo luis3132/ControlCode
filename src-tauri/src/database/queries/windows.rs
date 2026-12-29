@@ -148,8 +148,9 @@ pub(crate) fn db_save_window_state_sync<R: tauri::Runtime>(
         "INSERT INTO windows (id, label, workspace_id, pos_x, pos_y, width, height, monitor, is_open, last_active)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 1, ?9)
          ON CONFLICT(label) DO UPDATE SET
-           pos_x = excluded.pos_x, pos_y = excluded.pos_y,
-           width = excluded.width, height = excluded.height,
+           -- Sin posición ni tamaño (a pantalla completa, o cerrándose) quedan los de antes.
+           pos_x = COALESCE(excluded.pos_x, pos_x), pos_y = COALESCE(excluded.pos_y, pos_y),
+           width = COALESCE(excluded.width, width), height = COALESCE(excluded.height, height),
            monitor = excluded.monitor,
            -- Una ventana que está autosalvando ESTÁ abierta: llegar hasta acá ya probó que
            -- su ventana nativa existe (el early return de arriba). Antes `is_open` solo se

@@ -6,6 +6,7 @@ import {
 import { useTranslation } from "react-i18next";
 
 import i18n from "@/i18n/index";
+import { useUiStore } from "@/app/uiStore";
 import { useAgentsStore } from "@/features/agents/store";
 import type { CustomAgent } from "@/features/agents/types";
 import { useSkillsStore } from "@/features/skills/store";
@@ -75,6 +76,9 @@ export function SettingsPage() {
   /** Id de la TUI que se está editando en línea; `null` = solo el formulario de alta. */
   const [editingId, setEditingId] = useState<string | null>(null);
   const [section, setSection] = useState<SectionId>("appearance");
+  // Pedida desde afuera (el menú Ayuda de macOS), también con Configuración ya abierta.
+  const asked = useUiStore((s) => s.settingsSection);
+  useEffect(() => { if (asked) setSection(asked as SectionId); }, [asked]);
 
   useEffect(() => {
     loadSkillsDir();

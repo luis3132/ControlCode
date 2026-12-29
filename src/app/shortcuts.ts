@@ -29,6 +29,7 @@
  */
 
 import { keyName } from "@/shared/keyboard";
+import { IS_MAC } from "@/shared/platform";
 
 /** La ruta del área de terminales. Volver acá es volver a trabajar. */
 export const WORKSPACE_PATH = "/workspace";
@@ -83,6 +84,35 @@ export const SHORTCUTS: Shortcut[] = [
   },
 ];
 
+/** Un atajo como se le muestra a la persona. */
+export type ShownShortcut = Pick<Shortcut, "display" | "labelKey" | "path">;
+
+/**
+ * En macOS los atajos van con ⌘ y los atiende la barra de menú, no esta tabla (ver
+ * `src-tauri/src/mac/menu.rs`, que tiene que decir lo mismo): acá solo está cómo se
+ * muestran. Las letras son las de arriba, y Ctrl queda entero para la terminal. Lo único que
+ * se sigue atendiendo por teclado es Ctrl+Tab, que es igual en las tres plataformas.
+ */
+const MAC_SHORTCUTS: ShownShortcut[] = [
+  { display: "⌘T", labelKey: "menu.newAgent" },
+  { display: "⌘N", labelKey: "menu.newWindow" },
+  { display: "⌘O", labelKey: "folders.add" },
+  { display: "⌘W", labelKey: "menu.closeTab" },
+  { display: "⇧⌘W", labelKey: "menu.closeWindow" },
+  { display: "⌘1–9", labelKey: "menu.goToTab" },
+  { display: "⌃⇥", labelKey: "shortcuts.nextTab" },
+  { display: "⌃⇧⇥", labelKey: "shortcuts.prevTab" },
+  { display: "⇧⌘H", path: "/", labelKey: "sidebar.home" },
+  { display: "⇧⌘E", path: "/sessions", labelKey: "sidebar.sessions" },
+  { display: "⇧⌘K", path: "/skills", labelKey: "sidebar.skills" },
+  { display: "⇧⌘M", path: "/marketplace", labelKey: "sidebar.marketplace" },
+  { display: "⇧⌘F", path: "/fleet", labelKey: "sidebar.fleet" },
+  { display: "⌘,", path: "/settings", labelKey: "sidebar.settings" },
+];
+
+export const shownShortcuts = (mac = IS_MAC): ShownShortcut[] =>
+  mac ? MAC_SHORTCUTS : SHORTCUTS.map((s) => ({ ...s, path: s.path ?? (s.action.kind === "goto" ? s.action.path : undefined) }));
+
 /** Lo que hace falta de un `KeyboardEvent` — estructural para poder testear sin DOM. */
 export interface KeyChord {
   key: string;
@@ -94,12 +124,13 @@ export interface KeyChord {
   metaKey: boolean;
 }
 
-export function matchShortcut(e: KeyChord): Shortcut | null {
+export function matchShortcut(e: KeyChord, mac = IS_MAC): Shortcut | null {
   // Alt tiene que estar ausente, y no es un detalle: en Windows y Linux AltGr llega como
   // Ctrl+Alt, así que sin esta condición escribir un carácter con AltGr dispararía atajos.
   // Meta queda afuera por lo mismo (Cmd+M minimiza en macOS).
   if (!e.ctrlKey || e.altKey || e.metaKey) return null;
   const key = keyName(e).toLowerCase();
+  if (mac && key !== "tab") return null;
   return SHORTCUTS.find((s) => s.key === key && Boolean(s.shift) === e.shiftKey) ?? null;
 }
 
@@ -128,9 +159,6 @@ export function nextTabId(tabIds: string[], activeId: string | null, delta: numb
 }
 
 /** El acorde que lleva a esta ruta, para mostrarlo en el tooltip del botón que hace lo mismo. */
-export function shortcutForPath(path: string): string | null {
-  const found = SHORTCUTS.find(
-    (s) => s.path === path || (s.action.kind === "goto" && s.action.path === path)
-  );
-  return found?.display ?? null;
+export function shortcutForPath(path: string, mac = IS_MAC): string | null {
+  return shownShortcuts(mac).find((s) => s.path === path)?.display ?? null;
 }

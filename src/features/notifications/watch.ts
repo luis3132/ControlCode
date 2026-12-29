@@ -7,7 +7,8 @@ import { agentKey, allGroups } from "@/features/tabs/layout/layoutTree";
 import { useTabsStore } from "@/features/tabs/store";
 
 import { busyMap, failedProcesses, finishedTurns, newApprovals } from "./diff";
-import { useNotificationsStore } from "./store";
+import { notifySystem } from "./system";
+import { useNotificationsStore, type Notice } from "./store";
 
 /**
  * De dónde salen los avisos. No toca a nadie: escucha los stores que ya existen (el chat,
@@ -37,6 +38,12 @@ export function sweepSeen(): void {
 /** Engancha las fuentes de avisos. Devuelve cómo soltarlas. */
 export function initNotifications(): () => void {
   const notify = useNotificationsStore.getState();
+  /** A la campana, y al sistema si la ventana no tiene el foco. `key` dice qué pasó: lo mismo
+   *  visto desde dos ventanas avisa una sola vez. */
+  const push = (key: string, title: string, notice: Omit<Notice, "id" | "read">) => {
+    notify.push(notice);
+    notifySystem(key, title, notice);
+  };
   const t = i18n.t.bind(i18n);
 
   let busy = busyMap(useChatStore.getState().chats);
@@ -46,7 +53,7 @@ export function initNotifications(): () => void {
       if (onScreen(tabId)) continue;
       const at = Date.now();
       notify.markFinished(tabId, at);
-      notify.push({ kind: "finished", text: t("notifications.finished", { agent: titleOf(tabId) }), at, target: { tabId } });
+      push(`finished:${tabId}:${at}`, titleOf(tabId), { kind: "finished", text: t("notifications.finished", { agent: titleOf(tabId) }), at, target: { tabId } });
     }
     busy = next;
   });
@@ -59,7 +66,7 @@ export function initNotifications(): () => void {
       if (a.tabId && onScreen(a.tabId)) continue;
       const tasks = useRunsStore.getState().tasks;
       const who = a.tabId ? titleOf(a.tabId) : tasks.find((task) => task.id === a.taskId)?.title ?? t("sidebar.fleet");
-      notify.push({
+      push(`approval:${a.id}`, who, {
         kind: "approval",
         text: t("notifications.approval", { agent: who, tool: a.toolName }),
         at: Date.now(),
@@ -73,7 +80,7 @@ export function initNotifications(): () => void {
   const offProcs = useProcessesStore.subscribe((s) => {
     if (s.procs === procs) return;
     for (const p of failedProcesses(procs, s.procs)) {
-      notify.push({
+      push(`process:${p.id}`, p.name, {
         kind: "processFailed",
         text: t("notifications.processFailed", { name: p.name, code: p.exitCode }),
         at: Date.now(),

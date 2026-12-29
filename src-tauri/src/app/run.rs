@@ -20,7 +20,10 @@ pub fn run() {
     crate::ipc::export_instance_env();
     super::signals::cleanup_on_signals();
 
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "macos")]
+    let builder = builder.on_menu_event(crate::mac::menu::on_event);
+    builder
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         // Copiar y pegar en la terminal (ver `terminalKeys.ts`): leer el portapapeles desde el
@@ -117,6 +120,9 @@ pub fn run() {
             crate::window::reset_default_workspace,
             crate::window::confirm_exit_all,
             crate::window::close_window_saved,
+            crate::mac::mac_set_menu,
+            crate::mac::mac_notify,
+            crate::mac::mac_accent_color,
             // Explorador de archivos del workspace (panel derecho)
             crate::explorer::commands::explorer_read_dir,
             crate::explorer::commands::explorer_repo_info,
@@ -395,6 +401,9 @@ pub fn run() {
             // workspace) — no todas las ventanas de todos los workspaces mezcladas.
             // Si nunca se creó/abrió un workspace nombrado, ese "más reciente" es
             // simplemente `default`, así que el comportamiento típico es el mismo.
+            #[cfg(target_os = "macos")]
+            crate::mac::notify::init(app.handle());
+
             let db = app.state::<DbConnection>();
 
             // Las cookies y el storage de cada sitio que se abre en el navegador de las tabs

@@ -22,6 +22,7 @@
     "core:window:allow-start-resize-dragging",
     "core:window:allow-request-user-attention",
     "core:window:allow-set-fullscreen",
-    "core:window:allow-is-fullscreen"
+    "core:window:allow-is-fullscreen",
+    "core:window:allow-set-theme"
   ]
 }

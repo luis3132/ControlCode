@@ -6,6 +6,36 @@ use tauri::{AppHandle, Emitter, Manager};
 const MIN_WINDOW_WIDTH: f64 = 900.0;
 const MIN_WINDOW_HEIGHT: f64 = 600.0;
 
+/// Lo común a toda ventana nueva. Debe coincidir con la ventana "main" de tauri.conf.json
+/// (y en macOS, de tauri.macos.conf.json).
+fn window_builder<'a>(
+    app: &'a AppHandle,
+    label: &str,
+) -> tauri::WebviewWindowBuilder<'a, tauri::Wry, AppHandle> {
+    let builder = tauri::WebviewWindowBuilder::new(app, label, tauri::WebviewUrl::App("/".into()))
+        .title(label)
+        .min_inner_size(MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT)
+        .decorations(cfg!(target_os = "macos"))
+        .transparent(true);
+    // En macOS los botones son los del sistema, encima del encabezado de la app y centrados
+    // en su alto; el hueco se lo deja `WindowLights`. Sin título: ya está en la barra de menú.
+    // El nombre se ve en el menú Ventana y en Mission Control, donde la etiqueta no dice nada.
+    // El desenfoque es el de una barra lateral; lo tapa todo menos ella (ver `cc-side`).
+    #[cfg(target_os = "macos")]
+    let builder = builder
+        .title("Control Code")
+        .effects(
+            tauri::window::EffectsBuilder::new()
+                .effect(tauri::window::Effect::Sidebar)
+                .state(tauri::window::EffectState::FollowsWindowActiveState)
+                .build(),
+        )
+        .title_bar_style(tauri::TitleBarStyle::Overlay)
+        .hidden_title(true)
+        .traffic_light_position(tauri::LogicalPosition::new(14.0, 20.0));
+    builder
+}
+
 /// Recrea ventanas nativas a partir de filas guardadas en SQLite (posición, tamaño).
 /// Usada tanto al arrancar la app (restaura todo lo que estaba `is_open = 1`) como al
 /// abrir un workspace guardado en caliente desde la UI.
@@ -60,11 +90,7 @@ pub fn restore_windows(app: &AppHandle, rows: Vec<WindowRow>, reuse_main: bool) 
         }
         live_labels.insert(label.clone());
 
-        let mut builder = tauri::WebviewWindowBuilder::new(app, &label, tauri::WebviewUrl::App("/".into()))
-            .title(&label)
-            .decorations(false)
-            .transparent(true)
-            .min_inner_size(MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT);
+        let mut builder = window_builder(app, &label);
 
         if let (Some(width), Some(height)) = (w.width, w.height) {
             builder = builder.inner_size(
@@ -143,12 +169,8 @@ pub fn adopt_main(db: &DbConnection, rows: &mut [WindowRow]) -> Result<(), Strin
 /// si eso deja al workspace sin ninguna ventana recreada, hay que abrirle una en blanco).
 fn spawn_blank_window(app: &AppHandle, db: &DbConnection, workspace_id: &str) -> Result<(), String> {
     let label = database::create_blank_window_row(db, workspace_id)?;
-    tauri::WebviewWindowBuilder::new(app, &label, tauri::WebviewUrl::App("/".into()))
-        .title(&label)
+    window_builder(app, &label)
         .inner_size(900.0, 650.0)
-        .min_inner_size(MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT)
-        .decorations(false)
-        .transparent(true)
         .build()
         .map_err(|e| e.to_string())?;
     let _ = app.emit("cc-workspace-changed", ());
@@ -262,12 +284,8 @@ pub async fn reset_default_workspace(app: tauri::AppHandle) -> Result<(), String
     database::touch_workspace_now(&db, default_id)?;
 
     let label = database::fresh_window_label();
-    tauri::WebviewWindowBuilder::new(&app, &label, tauri::WebviewUrl::App("/".into()))
-        .title(&label)
+    window_builder(&app, &label)
         .inner_size(900.0, 650.0)
-        .min_inner_size(MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT)
-        .decorations(false)
-        .transparent(true)
         .build()
         .map_err(|e| e.to_string())?;
 
@@ -357,7 +375,7 @@ fn has_live_window(app: &AppHandle, workspace_id: &str) -> Result<bool, String> 
 /// En GNOME con Wayland, `set_focus` no hace nada: el compositor no deja que una app se
 /// ponga adelante sola, a lo sumo avisa "está lista". Ahí se la esconde y se la vuelve a
 /// mostrar, que el compositor sí trata como una ventana nueva y la pone adelante.
-fn raise<R: tauri::Runtime>(win: &tauri::WebviewWindow<R>) {
+pub(crate) fn raise<R: tauri::Runtime>(win: &tauri::WebviewWindow<R>) {
     let _ = win.unminimize();
     if win.is_focused().unwrap_or(false) {
         return;

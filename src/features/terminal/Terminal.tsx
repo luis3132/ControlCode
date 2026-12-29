@@ -18,7 +18,8 @@ import { registerTerminal, terminalAttached } from "@/features/terminal/terminal
 import { isHibernated } from "@/features/terminal/hibernation";
 import { afterSnapshot, type PtyData } from "@/features/terminal/ptyStream";
 import { installTerminalKeyHandler } from "@/features/terminal/terminalKeys";
-import { IS_MAC, terminalClipboard } from "@/features/terminal/terminalClipboard";
+import { terminalClipboard } from "@/features/terminal/terminalClipboard";
+import { IS_MAC } from "@/shared/platform";
 import { parseCwdOsc, rememberShellCwd, shellCwdOf } from "@/features/terminal/shellCwd";
 import { SHELL_AGENT_ID } from "@/features/tabs/types";
 import { readDir } from "@/features/explorer/ipc";

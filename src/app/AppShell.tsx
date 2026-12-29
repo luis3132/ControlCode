@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo } from "react";
 import { Outlet, useLocation, useNavigate } from "react-router-dom";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -26,6 +26,8 @@ import { buildWorkspaceTree } from "@/features/workspaces/workspaceTree";
 import { useRepoInfo } from "@/features/workspaces/useRepoInfo";
 import { useSnapshotsStore } from "@/features/workspaces/snapshotsStore";
 import { ResizeHandles } from "@/app/ResizeHandles";
+import { useWindowMode } from "@/app/useWindowMode";
+import { useMacApp } from "@/app/mac/useMacApp";
 import { useGlobalShortcuts } from "@/app/useGlobalShortcuts";
 import { VIEW_OVERLAY_ID } from "@/shared/ui/ViewModal";
 import { AppExitListener } from "@/app/AppExitListener";
@@ -46,6 +48,7 @@ import { useProcessEvents } from "@/features/processes/useProcessEvents";
 import { initNotifications } from "@/features/notifications/watch";
 import { detectAgents } from "@/features/agents/ipc";
 import { loadWindowState, type RestoredTabRow } from "@/features/tabs/ipc";
+import { IS_MAC } from "@/shared/platform";
 import { useTerminalActivityWatch } from "@/features/terminal/terminalActivity";
 import { markDormant } from "@/features/terminal/hibernation";
 
@@ -86,7 +89,8 @@ export function AppShell() {
   // entorno es que nada tape el trabajo. Las rutas no cambian — adentro se sigue
   // navegando igual (el detalle de una skill, los repos del marketplace).
   const asModal = MODAL_ROUTES.some((p) => location.pathname.startsWith(p));
-  const [isMaximized, setIsMaximized] = useState(false);
+  const { maximized, fullscreen } = useWindowMode();
+  useMacApp();
   const activeTabId = useTabsStore((s) => s.activeTabId);
   const leftCollapsed = useOpenPanel("left") === null;
   const settingsOpen = useUiStore((s) => s.settingsOpen);
@@ -149,20 +153,11 @@ export function AppShell() {
   // Con la ventana angosta queda desplegado un solo panel lateral (ver `app/panels`).
   useEffect(() => initPanelFit(), []);
 
-  // Maximizada, la ventana ocupa el área de trabajo del monitor borde a borde — con la
-  // ventana transparent:true, esquinas redondeadas ahí se verían como triángulos
-  // recortados (sin nada detrás), así que se quitan mientras esté maximizada.
-  useEffect(() => {
-    const win = getCurrentWindow();
-    win.isMaximized().then(setIsMaximized);
-
-    let unlisten: (() => void) | undefined;
-    win.onResized(async () => {
-      setIsMaximized(await win.isMaximized());
-    }).then((fn) => { unlisten = fn; });
-
-    return () => { unlisten?.(); };
-  }, []);
+  // Maximizada o a pantalla completa, la ventana va borde a borde — con la ventana
+  // transparent:true, esquinas redondeadas ahí se verían como triángulos recortados (sin
+  // nada detrás), así que se quitan mientras dure. En macOS la ventana es del sistema: él
+  // redondea las esquinas y la redimensiona desde los bordes.
+  const edgeToEdge = IS_MAC || maximized || fullscreen;
 
   // Restaura el estado de tabs de esta ventana (mismas tabs/cwd/agente/orden con que se cerró).
   useEffect(() => {
@@ -225,12 +220,12 @@ export function AppShell() {
   }, [tabs.length, isWorkspace, navigate]);
 
   return (
-    <div className={`cc-clip flex flex-col h-screen min-w-0
+    <div className={`cc-shell cc-clip flex flex-col h-screen min-w-0
       bg-gray-50 dark:bg-surface
       text-gray-900 dark:text-white
-      ${isMaximized ? "" : "rounded-xl"}`}>
+      ${edgeToEdge ? "" : "rounded-xl"}`}>
 
-      <ResizeHandles />
+      {!IS_MAC && !fullscreen && <ResizeHandles />}
       <AppExitListener />
       <SyncRunner />
       {/* Los eventos de las extensiones y sus vistas laterales. */}
@@ -264,7 +259,7 @@ export function AppShell() {
         <ActivityRail side="left" ctx={activityCtx}>{leftCollapsed && <CollapsedHead />}</ActivityRail>
         <SidePanel side="left" ctx={activityCtx} />
 
-        <div className="cc-clip relative flex-1 min-w-0">
+        <div className="cc-content cc-clip relative flex-1 min-w-0">
           {/* Las terminales y las demás tabs, siempre montadas para preservar los PTYs, en
               los grupos de la pantalla dividida. */}
           <div

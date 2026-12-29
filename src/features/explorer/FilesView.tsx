@@ -24,6 +24,7 @@ import { useViewTabsStore } from "@/features/tabs/viewStore";
 import { dropFilesOnTab, setFileDropTarget, terminalTabAt } from "@/features/terminal/fileDrop";
 import { invalidateRepoInfo } from "@/features/workspaces/useRepoInfo";
 import { AppDialog } from "@/shared/ui/AppDialog";
+import { IS_MAC } from "@/shared/platform";
 import { ContextMenu, type ContextMenuItem } from "@/shared/ui/ContextMenu";
 
 /** Cada marca con su color. El conflicto en rojo porque es lo único que bloquea. */
@@ -66,7 +67,6 @@ const DRAG_THRESHOLD = 5;
 /** Cuánto hay que quedarse sobre una carpeta cerrada, arrastrando, para que se abra. */
 const HOVER_EXPAND_MS = 650;
 
-const IS_MAC = typeof navigator !== "undefined" && /Mac/i.test(navigator.platform);
 const MOD = IS_MAC ? "⌘" : "Ctrl+";
 
 type Editing =
@@ -530,6 +530,7 @@ export function FilesView({ cwd, repo, title }: {
       label: tab.title,
       // El mismo color que la tab del agente cuando maneja un navegador: se elige mirando.
       icon: <span className={`m-auto w-2.5 h-2.5 rounded-full ${agentPaint(tab.id).strip}`} />,
+      color: agentPaint(tab.id).hex,
       onSelect: () => sendTo(tab.id, entry),
     }));
 

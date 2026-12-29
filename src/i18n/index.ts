@@ -7,16 +7,24 @@ import fr from "@/i18n/locales/fr.json";
 import de from "@/i18n/locales/de.json";
 import it from "@/i18n/locales/it.json";
 
+import { IS_MAC, macKeys } from "@/shared/platform";
+import { systemLanguage } from "@/shared/systemLanguage";
+
+/** En macOS los atajos que nombran los textos van con sus símbolos (⌘↩ y no Ctrl+Enter). */
+const keys = (texts: Record<string, string>): Record<string, string> =>
+  IS_MAC ? Object.fromEntries(Object.entries(texts).map(([k, v]) => [k, macKeys(v)])) : texts;
+
 i18n.use(initReactI18next).init({
   resources: {
-    es: { translation: es },
-    en: { translation: en },
-    pt: { translation: pt },
-    fr: { translation: fr },
-    de: { translation: de },
-    it: { translation: it },
+    es: { translation: keys(es) },
+    en: { translation: keys(en) },
+    pt: { translation: keys(pt) },
+    fr: { translation: keys(fr) },
+    de: { translation: keys(de) },
+    it: { translation: keys(it) },
   },
-  lng: localStorage.getItem("language") ?? "es",
+  // Sin un idioma elegido en Configuración, en macOS manda el del sistema.
+  lng: localStorage.getItem("language") ?? (IS_MAC ? systemLanguage() : "es"),
   fallbackLng: "es",
   interpolation: { escapeValue: false },
 });

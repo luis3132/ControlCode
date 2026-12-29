@@ -196,6 +196,27 @@ fn el_scrollback_se_conserva_si_la_tab_no_lo_manda() {
     assert_eq!(scrollback(&db).as_deref(), Some("hola"), "sin PTY: queda lo último");
 }
 
+/// A pantalla completa la ventana no manda su posición ni su tamaño: quedan los de antes.
+#[test]
+fn sin_tamano_en_el_guardado_queda_el_que_habia() {
+    let db: DbConnection = std::sync::Arc::new(std::sync::Mutex::new(setup_window_save()));
+    let app = mock_app_with_main_window();
+
+    let mut sized = payload(vec!["t1", "t2"], true);
+    (sized.pos_x, sized.pos_y, sized.width, sized.height) = (Some(10), Some(20), Some(1280), Some(780));
+    db_save_window_state_sync(sized, &db, app.handle()).unwrap();
+    db_save_window_state_sync(payload(vec!["t1", "t2"], true), &db, app.handle()).unwrap();
+
+    let bounds: (i32, i32, i32, i32) = db
+        .lock()
+        .unwrap()
+        .query_row("SELECT pos_x, pos_y, width, height FROM windows WHERE label = 'main'", [], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+        })
+        .unwrap();
+    assert_eq!(bounds, (10, 20, 1280, 780));
+}
+
 /// Una tab en modo HTML vuelve en modo HTML al reabrir la app; un modo que no se conoce
 /// vuelve como terminal.
 #[test]

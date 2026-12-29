@@ -15,6 +15,7 @@ mod graphify;
 mod ios;
 pub mod ipc;
 mod lsp;
+mod mac;
 mod marketplace;
 mod orchestrator;
 mod pages;

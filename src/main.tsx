@@ -9,6 +9,8 @@ import { useTerminalPrefsStore } from "@/features/terminal/prefsStore";
 import { renderingInfo } from "@/shared/ipc/settings";
 import { installWheelScrollX } from "@/shared/wheelScrollX";
 import { installRootScrollPin } from "@/shared/pinRootScroll";
+import { followSystemAccent } from "@/app/mac/accent";
+import { IS_MAC } from "@/shared/platform";
 
 // El menú de click derecho del webview (Atrás, Recargar, Inspeccionar…) es del navegador,
 // no de la app: recargar tira las terminales vivas. Se deja solo donde se escribe texto,
@@ -28,6 +30,8 @@ installWheelScrollX();
 
 // La raíz no se desplaza nunca, ni por un input enfocado al nacer la ventana.
 installRootScrollPin();
+
+if (IS_MAC) followSystemAccent();
 
 // El tema inicial (default "dark") ya lo resolvió y persistió el script inline de
 // index.html, que corre antes del primer pintado — repetirlo aquí llegaría tarde.
