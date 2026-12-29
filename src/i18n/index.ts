@@ -23,8 +23,8 @@ i18n.use(initReactI18next).init({
     de: { translation: keys(de) },
     it: { translation: keys(it) },
   },
-  // Sin un idioma elegido en Configuración, en macOS manda el del sistema.
-  lng: localStorage.getItem("language") ?? (IS_MAC ? systemLanguage() : "es"),
+  // Sin un idioma elegido en Configuración, manda el del sistema.
+  lng: localStorage.getItem("language") ?? systemLanguage(),
   fallbackLng: "es",
   interpolation: { escapeValue: false },
 });

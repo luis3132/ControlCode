@@ -46,6 +46,7 @@ import { initIosEvents } from "@/features/ios/store";
 import { useFleetEvents } from "@/features/runs/useFleetEvents";
 import { useProcessEvents } from "@/features/processes/useProcessEvents";
 import { initNotifications } from "@/features/notifications/watch";
+import { useNotificationOpen } from "@/features/notifications/useNotificationOpen";
 import { detectAgents } from "@/features/agents/ipc";
 import { loadWindowState, type RestoredTabRow } from "@/features/tabs/ipc";
 import { IS_MAC } from "@/shared/platform";
@@ -91,6 +92,7 @@ export function AppShell() {
   const asModal = MODAL_ROUTES.some((p) => location.pathname.startsWith(p));
   const { maximized, fullscreen } = useWindowMode();
   useMacApp();
+  useNotificationOpen();
   const activeTabId = useTabsStore((s) => s.activeTabId);
   const leftCollapsed = useOpenPanel("left") === null;
   const settingsOpen = useUiStore((s) => s.settingsOpen);
