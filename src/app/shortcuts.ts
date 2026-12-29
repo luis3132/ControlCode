@@ -39,13 +39,17 @@ export type ShortcutAction =
   /** Configuración es un modal, no una ruta: se abre encima sin tapar las terminales. */
   | { kind: "openSettings" }
   /** `delta` en el ORDEN de la barra de tabs: +1 la siguiente, -1 la anterior. */
-  | { kind: "cycleTab"; delta: 1 | -1 };
+  | { kind: "cycleTab"; delta: 1 | -1 }
+  /** Entrar o salir de pantalla completa. */
+  | { kind: "fullscreen" };
 
 export interface Shortcut {
   /** `KeyboardEvent.key` en minúscula. */
   key: string;
   /** `true` exige Shift; ausente exige que NO esté. */
   shift?: boolean;
+  /** Una tecla sola, sin Ctrl (F11). */
+  bare?: boolean;
   action: ShortcutAction;
   /** La ruta con la que se busca este acorde desde un botón (ver `shortcutForPath`).
    *  Se declara aparte porque no toda acción es una navegación: configuración abre un
@@ -82,6 +86,8 @@ export const SHORTCUTS: Shortcut[] = [
     display: "Ctrl+Shift+Tab",
     labelKey: "shortcuts.prevTab",
   },
+  // La tecla de siempre en Windows y Linux. En macOS es ⌃⌘F, desde la barra de menú.
+  { key: "f11", bare: true, action: { kind: "fullscreen" }, display: "F11", labelKey: "menu.fullscreen" },
 ];
 
 /** Un atajo como se le muestra a la persona. */
@@ -128,10 +134,14 @@ export function matchShortcut(e: KeyChord, mac = IS_MAC): Shortcut | null {
   // Alt tiene que estar ausente, y no es un detalle: en Windows y Linux AltGr llega como
   // Ctrl+Alt, así que sin esta condición escribir un carácter con AltGr dispararía atajos.
   // Meta queda afuera por lo mismo (Cmd+M minimiza en macOS).
-  if (!e.ctrlKey || e.altKey || e.metaKey) return null;
+  if (e.altKey || e.metaKey) return null;
   const key = keyName(e).toLowerCase();
+  if (!e.ctrlKey) {
+    if (mac || e.shiftKey) return null;
+    return SHORTCUTS.find((s) => s.bare && s.key === key) ?? null;
+  }
   if (mac && key !== "tab") return null;
-  return SHORTCUTS.find((s) => s.key === key && Boolean(s.shift) === e.shiftKey) ?? null;
+  return SHORTCUTS.find((s) => !s.bare && s.key === key && Boolean(s.shift) === e.shiftKey) ?? null;
 }
 
 /**

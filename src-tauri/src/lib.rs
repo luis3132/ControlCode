@@ -8,6 +8,7 @@ mod agents;
 mod app;
 mod chat;
 mod database;
+mod desktop;
 mod explorer;
 pub mod extensions;
 mod forge;

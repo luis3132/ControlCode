@@ -10,7 +10,7 @@ import { cycleTab, tabsInView } from "@/app/tabCycle";
 import { useUiStore } from "@/app/uiStore";
 import { frontOf } from "@/features/tabs/browserPages";
 import { activateItem } from "@/features/tabs/layout/layoutStore";
-import { agentKey, isAgentKey, keyId } from "@/features/tabs/layout/layoutTree";
+import { isAgentKey, keyId } from "@/features/tabs/layout/layoutTree";
 import { useTabsStore } from "@/features/tabs/store";
 import { openAddFolderWizard, openNewAgentWizard, requestCloseItem } from "@/features/tabs/tabActions";
 import { useViewTabsStore } from "@/features/tabs/viewStore";
@@ -78,18 +78,10 @@ function runMenu(id: string, pathname: string, go: Go): void {
   }
 }
 
-/** Adónde lleva tocar un aviso, tal como lo arma `notifications/watch`. */
-function openTarget(target: string, go: Go): void {
-  const to = JSON.parse(target) as { tabId: string } | { path: string };
-  if ("path" in to) return go(to.path);
-  if (!useTabsStore.getState().tabs.some((tab) => tab.id === to.tabId)) return;
-  activateItem(agentKey(to.tabId));
-  go(WORKSPACE_PATH);
-}
-
 /**
- * Lo que la ventana hace por ser de macOS: la barra de menú (textos y acciones), los avisos
- * del sistema que se tocan y el tema de la ventana. En las demás plataformas no hace nada.
+ * Lo que la ventana hace por ser de macOS: la barra de menú (textos y acciones) y el tema de
+ * la ventana. En las demás plataformas no hace nada. Los avisos que se tocan son de las tres
+ * (ver `useNotificationOpen`).
  */
 export function useMacApp(): void {
   const { i18n } = useTranslation();
@@ -115,14 +107,9 @@ export function useMacApp(): void {
     if (!IS_MAC) return;
     const { label } = getCurrentWindow();
     const go: Go = (path) => now.current.navigate(path);
-    const offs = [
-      listen<{ label: string; id: string }>("cc-menu", (e) => {
-        if (e.payload.label === label) runMenu(e.payload.id, now.current.pathname, go);
-      }),
-      listen<{ label: string; target: string }>("cc-notification-open", (e) => {
-        if (e.payload.label === label) openTarget(e.payload.target, go);
-      }),
-    ];
-    return () => { for (const off of offs) off.then((fn) => fn()).catch(() => {}); };
+    const off = listen<{ label: string; id: string }>("cc-menu", (e) => {
+      if (e.payload.label === label) runMenu(e.payload.id, now.current.pathname, go);
+    });
+    return () => { off.then((fn) => fn()).catch(() => {}); };
   }, []);
 }

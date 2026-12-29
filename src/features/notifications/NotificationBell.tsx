@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { Button, CheckCircleIcon, ShieldIcon, Tooltip } from "neogestify-ui-components";
@@ -16,9 +17,16 @@ const KIND = {
   processFailed: { Icon: ProcessIcon, tone: "text-red-500" },
 } as const;
 
+/** Cuánto baja el panel desde la campana. */
+const GAP = 6;
+
 /**
  * La campana de la barra de arriba. Abrirla da todo por leído: lo que importa es el punto,
  * que dice "pasó algo desde la última vez que miraste".
+ *
+ * El panel va en un portal y con posición fija: la fila de arriba recorta lo que se sale de
+ * ella (`cc-clip` en `AppShell`), y adentro quedaba invisible. Es un `dialog`, así el
+ * navegador de las tabs, que se dibuja encima de la página, le deja el hueco.
  */
 export function NotificationBell({ className }: { className: string }) {
   const { t } = useTranslation();
@@ -28,13 +36,28 @@ export function NotificationBell({ className }: { className: string }) {
   const clear = useNotificationsStore((s) => s.clear);
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
+  /** Dónde va el panel: alineado a la derecha de la campana, justo debajo. */
+  const [at, setAt] = useState({ top: 0, right: 0 });
   const unread = unreadCount(notices);
+
+  useLayoutEffect(() => {
+    if (!open) return;
+    const place = () => {
+      const box = ref.current?.getBoundingClientRect();
+      if (box) setAt({ top: box.bottom + GAP, right: window.innerWidth - box.right });
+    };
+    place();
+    window.addEventListener("resize", place);
+    return () => window.removeEventListener("resize", place);
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
     markAllRead();
     const onDown = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
+      const target = e.target as Node;
+      if (!ref.current?.contains(target) && !panel.current?.contains(target)) setOpen(false);
     };
     const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
     document.addEventListener("mousedown", onDown);
@@ -76,8 +99,10 @@ export function NotificationBell({ className }: { className: string }) {
         </Button>
       </Tooltip>
 
-      {open && (
-        <div className="cc-rise absolute top-full right-0 mt-1.5 w-80 z-100 overflow-hidden
+      {open && createPortal(
+        <div ref={panel} role="dialog" aria-label={t("notifications.title")}
+          style={{ position: "fixed", top: at.top, right: at.right }}
+          className="cc-rise w-80 z-100 overflow-hidden
           rounded-xl border border-gray-200 dark:border-white/10
           bg-white dark:bg-surface-raised shadow-2xl">
           <div className="flex items-center h-9 pl-3 pr-1.5 border-b border-gray-200 dark:border-white/8">
@@ -120,7 +145,8 @@ export function NotificationBell({ className }: { className: string }) {
               })}
             </div>
           )}
-        </div>
+        </div>,
+        document.body,
       )}
     </div>
   );

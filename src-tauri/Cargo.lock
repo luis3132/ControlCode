@@ -627,7 +627,7 @@ dependencies = [
 
 [[package]]
 name = "controlcode"
-version = "2.3.2"
+version = "2.3.3"
 dependencies = [
  "base64 0.22.1",
  "block2",
@@ -673,6 +673,7 @@ dependencies = [
  "webview2-com",
  "windows",
  "windows-sys 0.61.2",
+ "zbus 5.19.0",
 ]
 
 [[package]]

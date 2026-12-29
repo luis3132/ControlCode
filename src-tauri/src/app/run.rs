@@ -121,8 +121,8 @@ pub fn run() {
             crate::window::confirm_exit_all,
             crate::window::close_window_saved,
             crate::mac::mac_set_menu,
-            crate::mac::mac_notify,
-            crate::mac::mac_accent_color,
+            crate::desktop::system_notify,
+            crate::desktop::system_accent_color,
             // Explorador de archivos del workspace (panel derecho)
             crate::explorer::commands::explorer_read_dir,
             crate::explorer::commands::explorer_repo_info,
@@ -401,8 +401,7 @@ pub fn run() {
             // workspace) — no todas las ventanas de todos los workspaces mezcladas.
             // Si nunca se creó/abrió un workspace nombrado, ese "más reciente" es
             // simplemente `default`, así que el comportamiento típico es el mismo.
-            #[cfg(target_os = "macos")]
-            crate::mac::notify::init(app.handle());
+            crate::desktop::init(app.handle());
 
             let db = app.state::<DbConnection>();
 

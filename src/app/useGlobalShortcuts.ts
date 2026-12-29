@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 
 import { pageShortcutOf } from "@/features/browser/pageShortcuts";
 import { useTabsStore } from "@/features/tabs/store";
@@ -46,6 +47,12 @@ export function useGlobalShortcuts() {
       if (shortcut.action.kind === "goto") {
         const target = resolveGoto(shortcut.action.path, location.pathname, tabs.length > 0);
         if (target) navigate(target);
+        return;
+      }
+
+      if (shortcut.action.kind === "fullscreen") {
+        const win = getCurrentWindow();
+        win.isFullscreen().then((on) => win.setFullscreen(!on)).catch(console.error);
         return;
       }
 

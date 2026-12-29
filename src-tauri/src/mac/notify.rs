@@ -4,9 +4,6 @@
 //! macOS solo se los da a una app empaquetada. Corriendo suelta (`tauri dev`) pedir el centro
 //! tira una excepción, así que ahí salen por `osascript`: se ven, pero tocarlos no lleva a nada.
 
-use std::collections::VecDeque;
-use std::sync::{Mutex, OnceLock};
-
 use block2::RcBlock;
 use objc2::rc::Retained;
 use objc2::runtime::{Bool, NSObjectProtocol, ProtocolObject};
@@ -16,22 +13,11 @@ use objc2_user_notifications::{
     UNAuthorizationOptions, UNMutableNotificationContent, UNNotificationRequest, UNNotificationResponse,
     UNUserNotificationCenter, UNUserNotificationCenterDelegate,
 };
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::AppHandle;
 
-static APP: OnceLock<AppHandle> = OnceLock::new();
-
-/// Cuántas claves se recuerdan para no repetir un aviso.
-const REMEMBERED: usize = 200;
-static SENT: Mutex<VecDeque<String>> = Mutex::new(VecDeque::new());
-
-/// Lo que vuelve cuando tocan un aviso. Viaja en su identificador, que es lo único que el
-/// sistema devuelve tal cual sin armar un diccionario de Objective-C.
-#[derive(Clone, serde::Serialize, serde::Deserialize)]
-struct Opened {
-    key: String,
-    label: String,
-    target: String,
-}
+// Lo que vuelve cuando tocan un aviso viaja en su identificador, que es lo único que el
+// sistema devuelve tal cual sin armar un diccionario de Objective-C.
+use crate::desktop::Opened;
 
 define_class!(
     // SAFETY: `NSObject` no pide nada a quien hereda, y la clase no implementa `Drop`.
@@ -67,8 +53,7 @@ fn bundled() -> bool {
 }
 
 /// Al arrancar: si la app se abrió tocando un aviso, el delegado ya tiene que estar.
-pub fn init(app: &AppHandle) {
-    let _ = APP.set(app.clone());
+pub fn init(_app: &AppHandle) {
     if !bundled() {
         return;
     }
@@ -78,15 +63,13 @@ pub fn init(app: &AppHandle) {
     std::mem::forget(delegate);
 }
 
-pub fn send(key: String, title: String, body: String, label: String, target: String) {
-    if !first_time(&mut SENT.lock().unwrap_or_else(|e| e.into_inner()), &key) {
-        return;
-    }
+/// Ya filtrado por `desktop`: lo mismo desde dos ventanas llega una sola vez.
+pub fn send(title: String, body: String, opened: Opened) {
     if !bundled() {
         send_with_script(title, body);
         return;
     }
-    let Ok(id) = serde_json::to_string(&Opened { key, label, target }) else { return };
+    let Ok(id) = serde_json::to_string(&opened) else { return };
     // La primera vez macOS le pregunta a la persona; después contesta solo. El aviso sale
     // recién con el permiso, así el que disparó la pregunta tampoco se pierde.
     let handler = RcBlock::new(move |granted: Bool, _: *mut NSError| {
@@ -104,17 +87,6 @@ pub fn send(key: String, title: String, body: String, label: String, target: Str
         .requestAuthorizationWithOptions_completionHandler(UNAuthorizationOptions::Alert, &handler);
 }
 
-fn first_time(sent: &mut VecDeque<String>, key: &str) -> bool {
-    if sent.iter().any(|k| k == key) {
-        return false;
-    }
-    if sent.len() == REMEMBERED {
-        sent.pop_front();
-    }
-    sent.push_back(key.to_string());
-    true
-}
-
 fn send_with_script(title: String, body: String) {
     std::thread::spawn(move || {
         // Los textos van como argumentos y no adentro del script: traen lo que sea.
@@ -128,29 +100,13 @@ fn send_with_script(title: String, body: String) {
 }
 
 fn open(id: &str) {
-    let (Some(app), Ok(opened)) = (APP.get(), serde_json::from_str::<Opened>(id)) else { return };
-    if let Some(window) = app.get_webview_window(&opened.label) {
-        crate::window::raise(&window);
+    if let Ok(opened) = serde_json::from_str::<Opened>(id) {
+        crate::desktop::open(opened);
     }
-    let _ = app.emit("cc-notification-open", opened);
 }
 
 #[cfg(test)]
 mod test {
-    use super::*;
-
-    #[test]
-    fn el_mismo_aviso_desde_dos_ventanas_sale_una_vez() {
-        let mut sent = VecDeque::new();
-        assert!(first_time(&mut sent, "permiso:1"));
-        assert!(!first_time(&mut sent, "permiso:1"));
-        assert!(first_time(&mut sent, "permiso:2"));
-        for i in 0..REMEMBERED {
-            first_time(&mut sent, &format!("otro:{i}"));
-        }
-        assert_eq!(sent.len(), REMEMBERED);
-    }
-
     #[test]
     fn el_acento_del_sistema_es_un_color() {
         let hex = super::super::accent::hex().expect("macOS siempre tiene uno");

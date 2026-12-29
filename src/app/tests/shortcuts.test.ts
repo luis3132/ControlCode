@@ -41,6 +41,20 @@ describe("matchShortcut", () => {
     expect(matchShortcut(chord({ key: "m" }), false)).toBeNull();
   });
 
+  it("F11 sola pone la pantalla completa", () => {
+    expect(matchShortcut(chord({ key: "F11" }), false)?.action).toEqual({ kind: "fullscreen" });
+  });
+
+  it("F11 con modificadores, o Ctrl+F11, no es el atajo", () => {
+    expect(matchShortcut(chord({ key: "F11", shiftKey: true }), false)).toBeNull();
+    expect(matchShortcut(chord({ key: "F11", ctrlKey: true }), false)).toBeNull();
+    expect(matchShortcut(chord({ key: "F11", altKey: true }), false)).toBeNull();
+  });
+
+  it("una letra sola nunca es un atajo, aunque haya teclas sueltas", () => {
+    for (const key of ["f", "h", "g", "Tab"]) expect(matchShortcut(chord({ key }), false)).toBeNull();
+  });
+
   /// AltGr llega como Ctrl+Alt en Windows y Linux: sin este rechazo, escribir un carácter
   /// con AltGr saltaría de sección en medio de una frase.
   it("Ctrl+Alt (AltGr) no dispara nada", () => {
@@ -145,6 +159,10 @@ describe("en macOS", () => {
     for (const s of SHORTCUTS.filter((s) => s.key !== "tab")) {
       expect(matchShortcut(chord({ key: s.key, ctrlKey: true }), true)).toBeNull();
     }
+  });
+
+  it("F11 no hace nada: la pantalla completa es ⌃⌘F, de la barra de menú", () => {
+    expect(matchShortcut(chord({ key: "F11" }), true)).toBeNull();
   });
 
   it("Ctrl+Tab sigue ciclando", () => {

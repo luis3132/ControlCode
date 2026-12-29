@@ -1,6 +1,6 @@
 [package]
 name = "controlcode"
-version = "2.3.2"
+version = "2.3.3"
 description = "Control Code — AI coding agent command center"
 authors = ["luis3132"]
 edition = "2024"
@@ -104,6 +104,9 @@ webkit2gtk = { version = "2.0", features = ["v2_40"] }
 gtk = "0.18"
 # `png`: la captura llega como superficie de cairo y se escribe como PNG sin otro crate.
 cairo-rs = { version = "0.18", features = ["png"] }
+# Los avisos del escritorio y el acento del portal (ver desktop::linux). La misma versión que
+# ya trae tauri-plugin-opener.
+zbus = "5"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = "0.6"
@@ -145,6 +148,12 @@ windows = { version = "0.62", features = [
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
+    # Los avisos y el color de acento (ver desktop::windows).
+    "Data_Xml_Dom",
+    "Foundation",
+    "UI_Notifications",
+    "UI_ViewManagement",
+    "Win32_System_WinRT",
 ] }
 
 [dev-dependencies]

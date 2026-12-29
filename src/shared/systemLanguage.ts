@@ -6,5 +6,5 @@ export function pickLanguage(preferred: readonly string[]): string {
   return preferred.map((tag) => tag.toLowerCase().split("-")[0]).find((lang) => known.includes(lang)) ?? "en";
 }
 
-/** El idioma de la Mac, en el orden de Ajustes del Sistema. */
+/** El idioma del sistema, en el orden de sus preferencias. */
 export const systemLanguage = (): string => pickLanguage(navigator.languages);

@@ -1,8 +1,7 @@
 import { accentScale } from "@/shared/accent";
+import { systemAccentColor } from "@/shared/ipc/system";
 
-import { accentColor } from "./ipc";
-
-const KEY = "cc-mac-accent";
+const KEY = "cc-system-accent";
 let applied: string | null = null;
 
 function apply(hex: string): void {
@@ -15,14 +14,16 @@ function apply(hex: string): void {
 }
 
 /**
- * El acento de la app es el de Ajustes del Sistema. El último se recuerda para pintar ya con
- * él, y se vuelve a preguntar al enfocar la ventana: cambiarlo es ir a Ajustes y volver.
+ * El acento de la app es el del sistema: Ajustes del Sistema en macOS, Personalización en
+ * Windows, el portal en GNOME y KDE. Si el sistema no tiene uno, queda el de la app. El último
+ * se recuerda para pintar ya con él, y se vuelve a preguntar al enfocar la ventana: cambiarlo
+ * es ir a la configuración del sistema y volver.
  */
 export function followSystemAccent(): void {
   const saved = localStorage.getItem(KEY);
   if (saved) apply(saved);
   const refresh = () => {
-    accentColor().then((hex) => {
+    systemAccentColor().then((hex) => {
       if (!hex) return;
       apply(hex);
       localStorage.setItem(KEY, hex);
