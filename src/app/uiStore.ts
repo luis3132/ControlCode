@@ -20,6 +20,8 @@ interface UiState {
    *  todo el ancho: gestionar repos es algo que se hace de vez en cuando. */
   marketplaceReposCollapsed: boolean;
   settingsOpen: boolean;
+  /** La sección con la que abre Configuración; `null` = la primera. */
+  settingsSection: string | null;
   /** Las cuentas son su propia pantalla, no una sección de Configuración. */
   accountsOpen: boolean;
 
@@ -29,6 +31,7 @@ interface UiState {
   showPanel: (side: Side, panel: string) => void;
   toggleMarketplaceRepos: () => void;
   setSettingsOpen: (open: boolean) => void;
+  openSettingsAt: (section: string) => void;
   setAccountsOpen: (open: boolean) => void;
 }
 
@@ -107,6 +110,7 @@ export const useUiStore = create<UiState>((set, get) => ({
   lastOpened: "left",
   autoCollapsed: null,
   settingsOpen: false,
+  settingsSection: null,
   accountsOpen: false,
 
   toggleSide: (side) => {
@@ -130,7 +134,8 @@ export const useUiStore = create<UiState>((set, get) => ({
     set({ marketplaceReposCollapsed: !get().marketplaceReposCollapsed });
     persist(get());
   },
-  setSettingsOpen: (settingsOpen) => set({ settingsOpen }),
+  setSettingsOpen: (settingsOpen) => set({ settingsOpen, settingsSection: null }),
+  openSettingsAt: (settingsSection) => set({ settingsOpen: true, settingsSection }),
   setAccountsOpen: (accountsOpen) => set({ accountsOpen }),
 }));
 

@@ -248,16 +248,16 @@ html.dark .cc-scroll {
   scrollbar-color: rgba(255, 255, 255, 0.16) transparent;
 }
 
-::-webkit-scrollbar {
+html:not([data-os="mac"]) ::-webkit-scrollbar {
   width: 8px;
   height: 8px;
 }
 
-::-webkit-scrollbar-track {
+html:not([data-os="mac"]) ::-webkit-scrollbar-track {
   background: transparent;
 }
 
-::-webkit-scrollbar-thumb {
+html:not([data-os="mac"]) ::-webkit-scrollbar-thumb {
   background: rgba(0, 0, 0, 0.18);
   border-radius: 8px;
   /* El borde transparente adelgaza el pulgar visualmente sin achicar el área
@@ -266,22 +266,22 @@ html.dark .cc-scroll {
   background-clip: content-box;
 }
 
-html.dark ::-webkit-scrollbar-thumb {
+html.dark:not([data-os="mac"]) ::-webkit-scrollbar-thumb {
   background: rgba(255, 255, 255, 0.14);
   background-clip: content-box;
 }
 
-::-webkit-scrollbar-thumb:hover {
+html:not([data-os="mac"]) ::-webkit-scrollbar-thumb:hover {
   background: rgba(0, 0, 0, 0.32);
   background-clip: content-box;
 }
 
-html.dark ::-webkit-scrollbar-thumb:hover {
+html.dark:not([data-os="mac"]) ::-webkit-scrollbar-thumb:hover {
   background: rgba(255, 255, 255, 0.26);
   background-clip: content-box;
 }
 
-::-webkit-scrollbar-corner {
+html:not([data-os="mac"]) ::-webkit-scrollbar-corner {
   background: transparent;
 }
 
@@ -323,7 +323,7 @@ html.dark ::-webkit-scrollbar-thumb:hover {
 
    La clase `cc-term-scrollable` la pone `terminalScrollbar.ts` solo cuando de verdad hay
    historial fuera de pantalla. Ver ahí por qué la condición no puede resolverse en CSS. */
-.cc-term-scrollable .xterm-scrollable-element > .scrollbar.invisible {
+html:not([data-os="mac"]) .cc-term-scrollable .xterm-scrollable-element > .scrollbar.invisible {
   opacity: 1;
   /* `.invisible` también apaga los eventos: sin esto se vería pero no se podría arrastrar,
      que es justo lo que se quería facilitar. */
@@ -331,11 +331,11 @@ html.dark ::-webkit-scrollbar-thumb:hover {
 }
 
 /* El riel, apenas insinuado: da una referencia de dónde agarrar sin dibujar una franja. */
-.cc-term-scrollable .xterm-scrollable-element > .scrollbar {
+html:not([data-os="mac"]) .cc-term-scrollable .xterm-scrollable-element > .scrollbar {
   background: rgba(255, 255, 255, 0.04);
 }
 
-html:not(.dark) .cc-term-scrollable .xterm-scrollable-element > .scrollbar {
+html:not(.dark, [data-os="mac"]) .cc-term-scrollable .xterm-scrollable-element > .scrollbar {
   background: rgba(0, 0, 0, 0.04);
 }
 
@@ -590,4 +590,59 @@ html:not(.dark) .cc-tui-rail.dragging .cc-tui-rail-thumb {
 .cc-diagram .react-flow__connectionline path {
   stroke: var(--color-accent-500);
   stroke-width: 1.5;
+}
+
+/* ── macOS ─────────────────────────────────────────────────────────────────
+   Lo que acá se ve como una app del sistema. `data-os` lo pone el script de `index.html`,
+   antes del primer pintado; en las demás plataformas nada de esto aplica. */
+html[data-os="mac"] {
+  /* San Francisco, aunque esté instalada Inter. */
+  font-family: -apple-system, system-ui, sans-serif;
+}
+
+/* Las barras de scroll del sistema: flotan y se esconden, o quedan fijas si así está en
+   Ajustes. WebKit las cambia por las de la hoja con cualquier regla propia, y por eso las de
+   arriba excluyen a macOS en vez de pisarse acá. */
+html[data-os="mac"] .cc-scroll {
+  scrollbar-gutter: auto;
+  scrollbar-width: auto;
+  scrollbar-color: auto;
+}
+
+/* Clara u oscura según el tema de la app. Solo en lo que se desplaza: en `html` les pondría
+   un fondo opaco a las páginas que se ven adentro de un iframe. */
+html[data-os="mac"].dark :is(.cc-scroll, .cm-scroller, .overflow-auto, .overflow-y-auto) {
+  color-scheme: dark;
+}
+
+html[data-os="mac"] iframe {
+  color-scheme: normal;
+}
+
+/* La barra lateral deja ver el desenfoque de la ventana (`window_builder`, en Rust). El marco
+   queda transparente y el fondo lo ponen las partes: lo que no es barra sigue opaco. */
+html[data-os="mac"] .cc-shell {
+  background: transparent;
+}
+
+html[data-os="mac"] .cc-content {
+  background: var(--color-gray-50);
+}
+
+html[data-os="mac"].dark .cc-content {
+  background: var(--color-surface);
+}
+
+html[data-os="mac"] .cc-side {
+  background: rgba(246, 246, 246, 0.5);
+}
+
+html[data-os="mac"].dark .cc-side {
+  background: rgba(21, 21, 23, 0.55);
+}
+
+/* El panel derecho aparece sin fundido: con el marco transparente, mientras durara se vería
+   el escritorio a través de él. */
+html[data-os="mac"] aside.cc-fade:not(.cc-side) {
+  animation: none;
 }

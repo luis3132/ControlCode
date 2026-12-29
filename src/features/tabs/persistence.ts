@@ -96,9 +96,13 @@ async function saveNow(
     x: null, y: null, width: null, height: null,
   };
   try {
-    const pos = await win.outerPosition();
-    const size = await win.outerSize();
-    bounds = { x: pos.x, y: pos.y, width: size.width, height: size.height };
+    // A pantalla completa no se manda: la base conserva la de antes, y al reabrir la
+    // ventana vuelve con su tamaño normal y no estirada sobre todo el escritorio.
+    if (!(await win.isFullscreen())) {
+      const pos = await win.outerPosition();
+      const size = await win.outerSize();
+      bounds = { x: pos.x, y: pos.y, width: size.width, height: size.height };
+    }
   } catch {
     // ventana ya cerrándose; se guarda solo el estado de tabs
   }

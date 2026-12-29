@@ -2,6 +2,9 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Button } from "neogestify-ui-components";
 
+import { IS_MAC } from "@/shared/platform";
+import { NativeContextMenu } from "@/shared/ui/NativeContextMenu";
+
 export interface ContextMenuItem {
   key: string;
   label: string;
@@ -11,9 +14,19 @@ export interface ContextMenuItem {
   disabled?: boolean;
   /** Una línea arriba: separa grupos de acciones. */
   separator?: boolean;
+  /** El color del icono, en hex, cuando el color es lo que distingue un renglón de otro: los
+   *  menús nativos no dibujan `icon`, pero sí un punto de este color. */
+  color?: string;
   /** El atajo que hace lo mismo, a la derecha. Solo informa. */
   hint?: string;
   onSelect: () => void;
+}
+
+export interface ContextMenuProps {
+  x: number;
+  y: number;
+  items: ContextMenuItem[];
+  onClose: () => void;
 }
 
 /** Cuánto aire se le deja al menú contra el borde de la ventana al reubicarlo. */
@@ -42,13 +55,14 @@ const EDGE = 8;
  * Se reubica si no entra: abrirlo cerca del borde derecho o inferior dejaba la mitad de las
  * opciones fuera de la ventana, y con la ventana sin decoración no hay scroll que valga —
  * lo que se sale, se pierde.
+ *
+ * En macOS nada de eso hace falta: es un menú del sistema (ver `NativeContextMenu`).
  */
-export function ContextMenu({ x, y, items, onClose }: {
-  x: number;
-  y: number;
-  items: ContextMenuItem[];
-  onClose: () => void;
-}) {
+export function ContextMenu(props: ContextMenuProps) {
+  return IS_MAC ? <NativeContextMenu {...props} /> : <WebContextMenu {...props} />;
+}
+
+function WebContextMenu({ x, y, items, onClose }: ContextMenuProps) {
   const ref = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState({ x, y });
 

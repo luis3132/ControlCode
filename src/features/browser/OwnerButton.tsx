@@ -53,6 +53,7 @@ export function ownerItems(
       key: agent.id,
       label: label.agent(repeated.has(agent.title) ? `${agent.title} (${i + 1})` : agent.title),
       icon: <Dot id={agent.id} />,
+      color: agentPaint(agent.id).hex,
       hint: current === agent.id ? "✓" : undefined,
       separator: i === 0,
       onSelect: () => onPick(agent),

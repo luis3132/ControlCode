@@ -170,7 +170,7 @@ export function ActivityRail({ side, ctx, children }: {
         e.preventDefault();
         useMenu.setState({ menu: { id: null, x: e.clientX, y: e.clientY } });
       }}
-      className={`flex flex-col items-center gap-0.5 w-12 shrink-0 min-h-0 px-1.5 py-1.5
+      className={`${side === "left" ? "cc-side" : ""} flex flex-col items-center gap-0.5 w-12 shrink-0 min-h-0 px-1.5 py-1.5
         bg-gray-100 dark:bg-surface-deep border-gray-200 dark:border-white/7
         ${side === "left" ? "border-r" : "border-l"}`}
     >
