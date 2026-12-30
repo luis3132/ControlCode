@@ -234,34 +234,113 @@ pub async fn chat_transcript(
     agent_id: Option<String>,
     db: State<'_, DbConnection>,
 ) -> Result<Vec<ChatEvent>, String> {
+    let profile = account_id.as_deref().and_then(|id| crate::accounts::dir_for(&db, id));
+    let agent_id = agent_id.unwrap_or_else(|| "claude-code".into());
+    tauri::async_runtime::spawn_blocking(move || {
+        read_transcript(&agent_id, &cwd, &session_id, profile.as_deref().map(std::path::Path::new))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+fn claude_file(cwd: &str, session_id: &str, profile: Option<&std::path::Path>) -> std::path::PathBuf {
+    crate::session::claude_project_dir(cwd, profile).join(format!("{session_id}.jsonl"))
+}
+
+fn read_transcript(
+    agent_id: &str,
+    cwd: &str,
+    session_id: &str,
+    profile: Option<&std::path::Path>,
+) -> Result<Vec<ChatEvent>, String> {
+    if !valid_session_id(session_id) {
+        return Err(format!("'{session_id}' no es un id de sesión"));
+    }
+    if agent_id != "claude-code" {
+        // De las otras CLIs, la conversación de su archivo de sesión: el texto de cada
+        // turno, sin las herramientas (cada una las guarda a su manera).
+        return Ok(crate::session::conversation(agent_id, cwd, session_id, profile)
+            .into_iter()
+            .map(|(role, text)| match role.as_str() {
+                "user" => ChatEvent::User { text, images: 0 },
+                _ => ChatEvent::Text { text, parent: None },
+            })
+            .collect());
+    }
+    match std::fs::read_to_string(claude_file(cwd, session_id, profile)) {
+        Ok(content) => Ok(parse::transcript(&content)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+/// Hasta dónde se leyó una sesión la última vez.
+#[derive(serde::Deserialize, Clone, Debug)]
+pub struct TranscriptMark {
+    pub total: usize,
+    pub digest: String,
+    pub stamp: String,
+}
+
+#[derive(serde::Serialize, Debug)]
+pub struct TranscriptPage {
+    /// Desde qué evento viene `events`: 0 = la conversación entera.
+    pub from: usize,
+    pub total: usize,
+    pub digest: String,
+    pub stamp: String,
+    pub events: Vec<ChatEvent>,
+}
+
+fn digest(events: &[ChatEvent]) -> String {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut h = DefaultHasher::new();
+    for e in events {
+        serde_json::to_string(e).unwrap_or_default().hash(&mut h);
+    }
+    format!("{:x}", h.finish())
+}
+
+/// Lo que hay de nuevo respecto de `known`. Si lo ya leído sigue igual, solo lo que se
+/// agregó; si cambió (se rebobinó la conversación, se compactó), todo de nuevo.
+pub fn page_since(events: Vec<ChatEvent>, stamp: String, known: Option<&TranscriptMark>) -> Option<TranscriptPage> {
+    let total = events.len();
+    let all = digest(&events);
+    let from = match known {
+        Some(k) if k.total == total && k.digest == all => return None,
+        Some(k) if k.total <= total && digest(&events[..k.total]) == k.digest => k.total,
+        _ => 0,
+    };
+    Some(TranscriptPage { from, total, digest: all, stamp, events: events.into_iter().skip(from).collect() })
+}
+
+/// La conversación de una sesión que está corriendo en la consola, de a lo que se le agrega.
+/// Es lo que sigue el teléfono (ver `features/remote/phone`). `None` = nada nuevo.
+#[tauri::command]
+pub async fn chat_transcript_since(
+    cwd: String,
+    session_id: String,
+    account_id: Option<String>,
+    agent_id: String,
+    known: Option<TranscriptMark>,
+    db: State<'_, DbConnection>,
+) -> Result<Option<TranscriptPage>, String> {
     if !valid_session_id(&session_id) {
         return Err(format!("'{session_id}' no es un id de sesión"));
     }
     let profile = account_id.as_deref().and_then(|id| crate::accounts::dir_for(&db, id));
-    let agent_id = agent_id.unwrap_or_else(|| "claude-code".into());
-    if agent_id != "claude-code" {
-        // De las otras CLIs, la conversación de su archivo de sesión: el texto de cada
-        // turno, sin las herramientas (cada una las guarda a su manera).
-        return tauri::async_runtime::spawn_blocking(move || {
-            let profile = profile.as_deref().map(std::path::Path::new);
-            Ok(crate::session::conversation(&agent_id, &cwd, &session_id, profile)
-                .into_iter()
-                .map(|(role, text)| match role.as_str() {
-                    "user" => ChatEvent::User { text, images: 0 },
-                    _ => ChatEvent::Text { text, parent: None },
-                })
-                .collect())
-        })
-        .await
-        .map_err(|e| e.to_string())?;
-    }
     tauri::async_runtime::spawn_blocking(move || {
-        let dir = crate::session::claude_project_dir(&cwd, profile.as_deref().map(std::path::Path::new));
-        match std::fs::read_to_string(dir.join(format!("{session_id}.jsonl"))) {
-            Ok(content) => Ok(parse::transcript(&content)),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
-            Err(e) => Err(e.to_string()),
+        let profile = profile.as_deref().map(std::path::Path::new);
+        // De Claude Code alcanza con mirar el archivo: sin tocar, no hay nada que leer.
+        let stamp = (agent_id == "claude-code")
+            .then(|| std::fs::metadata(claude_file(&cwd, &session_id, profile)).ok())
+            .flatten()
+            .map(|m| format!("{}-{:?}", m.len(), m.modified().ok()))
+            .unwrap_or_default();
+        if !stamp.is_empty() && known.as_ref().is_some_and(|k| k.stamp == stamp) {
+            return Ok(None);
         }
+        Ok(page_since(read_transcript(&agent_id, &cwd, &session_id, profile)?, stamp, known.as_ref()))
     })
     .await
     .map_err(|e| e.to_string())?

@@ -12,8 +12,10 @@ import { useSyncExternalStore } from "react";
 import { RelayClient } from "@/protocol/client";
 import { wsUrl } from "@/protocol/frames";
 import type { Keys } from "@/protocol/crypto";
+import type { ChatEvent } from "./chat/session";
+import type { ChatPatch, ChatSnapshot } from "./chat/types";
 import { pushToken } from "./push";
-import type { Approval, Ask, Attached, Desktop, DesktopState, LaunchOptions, TabEvent } from "./types";
+import type { Approval, Ask, Attached, Desktop, DesktopState, LaunchOptions, TabEvent, Workspace } from "./types";
 
 export type ConnStatus = "connecting" | "online" | "pc-offline" | "error";
 
@@ -30,6 +32,7 @@ export class DesktopConnection {
   private client: RelayClient | null = null;
   private listeners = new Set<() => void>();
   private tabListeners = new Map<string, Set<(e: TabEvent) => void>>();
+  private chatListeners = new Map<string, Set<(e: ChatEvent) => void>>();
   private retryMs = 1000;
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
   private running = false;
@@ -117,6 +120,7 @@ export class DesktopConnection {
       // Las tabs que alguna pantalla está mirando se vuelven a enganchar: una conexión
       // nueva del lado del PC no se acuerda de las suscripciones de la anterior.
       for (const tabId of this.tabListeners.keys()) this.emitTab(tabId, { kind: "reattach" });
+      for (const tabId of this.chatListeners.keys()) this.emitChat(tabId, { kind: "reattach" });
       void this.registerPush();
     } catch (e) {
       this.set({ status: "error", error: e instanceof Error ? e.message : String(e) });
@@ -142,6 +146,15 @@ export class DesktopConnection {
       case "asks":
         this.patchState({ asks: (d.list as Ask[]) ?? [] });
         break;
+      case "workspace":
+        this.patchState({ workspace: (d.workspace as Workspace | null) ?? null });
+        break;
+      case "chat.patch":
+        this.emitChat(String(d.tabId), { kind: "patch", patch: data as ChatPatch });
+        break;
+      case "chat.reset":
+        this.emitChat(String(d.tabId), { kind: "reset", chat: data as ChatSnapshot });
+        break;
       case "tab.data":
         this.emitTab(String(d.tabId), { kind: "data", data: String(d.data ?? "") });
         break;
@@ -156,6 +169,10 @@ export class DesktopConnection {
 
   private emitTab(tabId: string, event: TabEvent) {
     this.tabListeners.get(tabId)?.forEach((fn) => fn(event));
+  }
+
+  private emitChat(tabId: string, event: ChatEvent) {
+    this.chatListeners.get(tabId)?.forEach((fn) => fn(event));
   }
 
   request<T = unknown>(method: string, params: unknown = {}, timeoutMs?: number): Promise<T> {
@@ -173,6 +190,20 @@ export class DesktopConnection {
       if (set!.size === 0) {
         this.tabListeners.delete(tabId);
         this.request("tab.detach", { tabId }).catch(() => {});
+      }
+    };
+  }
+
+  /** Escucha los cambios del chat de una sesión. El que llama hace el `chat.open`. */
+  onChat(tabId: string, fn: (e: ChatEvent) => void): () => void {
+    let set = this.chatListeners.get(tabId);
+    if (!set) this.chatListeners.set(tabId, (set = new Set()));
+    set.add(fn);
+    return () => {
+      set!.delete(fn);
+      if (set!.size === 0 && this.chatListeners.get(tabId) === set) {
+        this.chatListeners.delete(tabId);
+        this.request("chat.close", { tabId }).catch(() => {});
       }
     };
   }

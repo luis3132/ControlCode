@@ -10,6 +10,7 @@ import type { Desktop } from "@/lib/types";
 function DesktopRow({ desktop }: { desktop: Desktop }) {
   const { snapshot } = useDesktop(desktop.id);
   const waiting = (snapshot?.state?.approvals.length ?? 0) + (snapshot?.state?.asks.length ?? 0);
+  const sessions = snapshot?.state?.workspace?.sessions.length ?? snapshot?.state?.tabs.length ?? 0;
   return (
     <Pressable onPress={() => router.push(`/desktop/${encodeURIComponent(desktop.id)}`)}>
       {({ pressed }) => (
@@ -25,7 +26,8 @@ function DesktopRow({ desktop }: { desktop: Desktop }) {
           <StatusLine snapshot={snapshot} />
           {snapshot?.state ? (
             <Text style={styles.muted}>
-              {snapshot.state.tabs.length} {snapshot.state.tabs.length === 1 ? "tab abierta" : "tabs abiertas"}
+              {snapshot.state.workspace ? `${snapshot.state.workspace.name} · ` : ""}
+              {sessions} {sessions === 1 ? "sesión abierta" : "sesiones abiertas"}
             </Text>
           ) : null}
         </Card>

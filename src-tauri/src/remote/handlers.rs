@@ -8,7 +8,7 @@
 use serde_json::{Value, json};
 use tauri::{AppHandle, Emitter, Manager};
 
-use super::{asks, devices, live, pairing};
+use super::{asks, chat, devices, live, pairing};
 use crate::database::DbConnection;
 
 /// Cuánto scrollback se manda al engancharse a una tab. Es lo que llena la pantalla del
@@ -119,13 +119,14 @@ pub fn handle(app: &AppHandle, from: &str, method: &str, p: &Value) -> Result<Va
                 "name": name,
                 "version": env!("CARGO_PKG_VERSION"),
                 "tabs": tabs(app)?,
-                "approvals": crate::runs::broker::pending(),
+                "approvals": chat::approvals(&crate::runs::broker::pending()),
+                "workspace": chat::workspace(),
                 "asks": asks::list(),
             }))
         }
         "tab.attach" => {
             let tab_id = str_arg(p, "tabId")?;
-            let pty = crate::ipc::pty_id_for_tab(app, tab_id, None)?;
+            let pty = crate::ipc::pty_id_for_tab(app, tab_id, chat::window_of(tab_id).as_deref())?;
             let scrollback = crate::terminal::scrollback_of(pty).map(|(s, _)| s).unwrap_or_default();
             let (cols, rows) = crate::terminal::size_of(pty).unwrap_or((80, 24));
             live::subscribe(pty, from, tab_id);
@@ -142,25 +143,61 @@ pub fn handle(app: &AppHandle, from: &str, method: &str, p: &Value) -> Result<Va
         }
         "tab.send" => {
             let enter = p.get("enter").and_then(Value::as_bool).unwrap_or(true);
-            dispatch(
-                app,
-                "tab.send",
-                json!({ "tab": str_arg(p, "tabId")?, "text": str_arg(p, "text")?, "noEnter": !enter }),
-            )?;
+            let tab_id = str_arg(p, "tabId")?;
+            let mut args = json!({ "tab": tab_id, "text": str_arg(p, "text")?, "noEnter": !enter });
+            if let Some(window) = chat::window_of(tab_id) {
+                args["window"] = json!(window);
+            }
+            dispatch(app, "tab.send", args)?;
             Ok(json!({}))
         }
         "tab.keys" => {
-            let pty = crate::ipc::pty_id_for_tab(app, str_arg(p, "tabId")?, None)?;
+            let tab_id = str_arg(p, "tabId")?;
+            let pty = crate::ipc::pty_id_for_tab(app, tab_id, chat::window_of(tab_id).as_deref())?;
             crate::terminal::write_to_pty(pty, str_arg(p, "data")?)?;
             Ok(json!({}))
         }
         "tab.create" => {
-            let mut args = json!({ "cwd": str_arg(p, "cwd")?, "agent": str_arg(p, "agent")? });
-            if let Some(prompt) = p.get("prompt").and_then(Value::as_str).filter(|s| !s.trim().is_empty()) {
+            let (cwd, agent) = (str_arg(p, "cwd")?, str_arg(p, "agent")?);
+            let prompt = p.get("prompt").and_then(Value::as_str).filter(|s| !s.trim().is_empty());
+            // Los agentes que la app sabe manejar se abren en modo chat, que es lo que mejor
+            // se usa desde un teléfono. Sin terminal no hay a quién escribirle el primer
+            // pedido: va como un mensaje más.
+            let chat_mode = crate::chat::supports(agent);
+            let mut args = json!({ "cwd": cwd, "agent": agent });
+            if chat_mode {
+                args["mode"] = json!("html");
+            } else if let Some(prompt) = prompt {
                 args["initPrompt"] = json!(prompt);
             }
+            if let Some(window) = chat::current_window(app) {
+                args["window"] = json!(window);
+            }
             let created = dispatch(app, "tab.create", args)?;
-            Ok(json!({ "tabId": created.get("tabId") }))
+            let tab_id = created.get("tabId").and_then(Value::as_str).unwrap_or_default();
+            if chat_mode && let Some(prompt) = prompt {
+                chat::ask_when_published(app, tab_id, "send", json!({ "text": prompt }))?;
+            }
+            Ok(json!({ "tabId": tab_id }))
+        }
+        "chat.open" => chat::open(app, from, str_arg(p, "tabId")?),
+        "chat.close" => {
+            chat::unwatch(from, Some(str_arg(p, "tabId")?));
+            chat::announce(app);
+            Ok(json!({}))
+        }
+        "chat.earlier" => chat::ask(app, str_arg(p, "tabId")?, "earlier", json!({ "before": p.get("before") })),
+        "chat.send" => chat::ask(app, str_arg(p, "tabId")?, "send", json!({ "text": str_arg(p, "text")? })),
+        "chat.stop" => chat::ask(app, str_arg(p, "tabId")?, "stop", json!({})),
+        "chat.options" => chat::ask(app, str_arg(p, "tabId")?, "options", json!({})),
+        "chat.view" => chat::ask(app, str_arg(p, "tabId")?, "view", json!({ "view": str_arg(p, "view")? })),
+        "chat.set" => {
+            // Solo lo que vino: `null` es un valor (el de fábrica), y ausente es no tocarlo.
+            let wanted = ["model", "effort", "permissionMode"]
+                .into_iter()
+                .filter_map(|k| p.get(k).map(|v| (k.to_string(), v.clone())))
+                .collect::<serde_json::Map<_, _>>();
+            chat::ask(app, str_arg(p, "tabId")?, "set", Value::Object(wanted))
         }
         "launch.options" => {
             let agents = dispatch(app, "agent.list", json!({}))?;
@@ -181,6 +218,12 @@ pub fn handle(app: &AppHandle, from: &str, method: &str, p: &Value) -> Result<Va
             let decided = crate::runs::decide_approval(app, &db, str_arg(p, "id")?, allow, remember)?;
             Ok(json!({ "decided": decided }))
         }
+        // Las preguntas de `AskUserQuestion`: por pregunta, lo elegido.
+        "approval.answer" => {
+            let answers = p.get("answers").cloned().ok_or("falta `answers`")?;
+            let answers = serde_json::from_value(answers).map_err(|e| format!("respuestas ilegibles: {e}"))?;
+            Ok(json!({ "decided": crate::runs::answer_question(app, str_arg(p, "id")?, answers)? }))
+        }
         "ask.answer" => {
             let answer = p.get("answer").and_then(Value::as_str).ok_or("falta `answer`")?;
             Ok(json!({ "answered": asks::answer(app, str_arg(p, "id")?, answer) }))
@@ -200,6 +243,7 @@ pub fn handle(app: &AppHandle, from: &str, method: &str, p: &Value) -> Result<Va
                 devices::list(&conn)?.into_iter().map(|d| d.id).collect()
             };
             live::unsubscribe(from, None);
+            chat::unwatch(from, None);
             super::client::rewatch(ids);
             let _ = app.emit("remote-devices", json!({}));
             Ok(json!({}))

@@ -2,14 +2,56 @@ import { Stack, router, useLocalSearchParams } from "expo-router";
 import { useState } from "react";
 import { Alert, Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
 
-import { ApprovalCard, AskCard } from "@/components/PendingCards";
+import { AskCard } from "@/components/PendingCards";
+import { PromptCard } from "@/components/chat/Prompts";
 import { StatusLine } from "@/components/StatusLine";
 import { colors, mono } from "@/components/theme";
-import { Button, Card, Empty, SectionTitle, styles } from "@/components/ui";
+import { Button, Card, Dot, Empty, SectionTitle, styles } from "@/components/ui";
 import { useDesktop, useDesktops } from "@/lib/desktops";
-import { folderName } from "@/lib/types";
+import { ago } from "@/lib/chat/format";
+import type { Session, SessionState, Tab } from "@/lib/types";
 
-/** Un PC: lo que está esperando por vos (permisos, preguntas) y sus tabs. */
+const STATE: Record<SessionState, [string, string]> = {
+  waiting: ["Te espera", colors.warning],
+  working: ["Trabajando", colors.accent],
+  done: ["Terminó", colors.success],
+  starting: ["Arrancando", colors.muted],
+  idle: ["Sin nada en curso", colors.faint],
+  asleep: ["Dormida", colors.faint],
+};
+
+const asTerminal = (tab: Tab): Session => ({
+  id: tab.id, title: tab.title, agentId: tab.agentId, agentLabel: tab.agentLabel,
+  chat: false, view: "terminal", approvals: false, state: "idle", since: null,
+});
+
+/** Una sesión del workspace: con quién es y en qué anda. */
+function SessionRow({ session, desktopId }: { session: Session; desktopId: string }) {
+  const [label, color] = STATE[session.state] ?? STATE.idle;
+  const open = () =>
+    router.push({
+      pathname: session.chat ? "/desktop/[id]/session/[tabId]" : "/desktop/[id]/tab/[tabId]",
+      params: { id: desktopId, tabId: session.id, title: session.title },
+    });
+  return (
+    <Pressable onPress={open} accessibilityRole="button">
+      {({ pressed }) => (
+        <Card style={{ opacity: pressed ? 0.7 : 1, gap: 6, borderColor: session.state === "waiting" ? colors.warning : colors.border }}>
+          <Text style={styles.title} numberOfLines={1}>{session.title || session.agentLabel}</Text>
+          <View style={styles.row}>
+            <Dot color={color} />
+            <Text style={[styles.muted, { flex: 1 }]} numberOfLines={1}>
+              {label}{session.since ? ` · ${ago(session.since)}` : ""}
+            </Text>
+            <Text style={[styles.muted, { fontSize: 12 }]}>{session.agentLabel}</Text>
+          </View>
+        </Card>
+      )}
+    </Pressable>
+  );
+}
+
+/** Un PC: lo que está esperando por vos (permisos, preguntas) y las sesiones de su workspace. */
 export default function DesktopScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { remove } = useDesktops();
@@ -40,6 +82,16 @@ export default function DesktopScreen() {
     ]);
 
   const online = snapshot?.status === "online";
+  const workspace = state?.workspace;
+  // Un Control Code anterior no manda el workspace: ahí se ven todas las tabs, como terminal.
+  const sessions: Session[] = workspace?.sessions ?? (workspace === undefined ? (state?.tabs ?? []).map(asTerminal) : []);
+  // Lo que pide una sesión de la lista se contesta adentro de ella, con la conversación a la
+  // vista (acá queda marcada). Arriba va lo demás: la flota y las otras carpetas.
+  const inside = new Set(sessions.filter((s) => s.chat).map((s) => s.id));
+  const elsewhere = (x: { tabId?: string | null }) => !x.tabId || !inside.has(x.tabId);
+  const approvals = state?.approvals.filter(elsewhere) ?? [];
+  const asks = state?.asks.filter(elsewhere) ?? [];
+  const calling = new Set([...(state?.approvals ?? []), ...(state?.asks ?? [])].map((x) => x.tabId));
 
   return (
     <>
@@ -51,16 +103,19 @@ export default function DesktopScreen() {
       >
         <StatusLine snapshot={snapshot} />
 
-        {state && (state.approvals.length > 0 || state.asks.length > 0) ? (
+        {approvals.length > 0 || asks.length > 0 ? (
           <>
             <SectionTitle>Esperando por vos</SectionTitle>
-            {state.approvals.map((a) => <ApprovalCard key={a.id} approval={a} conn={conn} />)}
-            {state.asks.map((a) => <AskCard key={a.id} ask={a} conn={conn} />)}
+            {approvals.map((a) => <PromptCard key={a.id} approval={a} conn={conn} />)}
+            {asks.map((a) => <AskCard key={a.id} ask={a} conn={conn} />)}
           </>
         ) : null}
 
         <View style={[styles.row, { justifyContent: "space-between", marginTop: 8 }]}>
-          <SectionTitle>Tabs</SectionTitle>
+          <View style={{ flexShrink: 1 }}>
+            <SectionTitle>{workspace?.name ?? "Sesiones"}</SectionTitle>
+            {workspace ? <Text style={[styles.muted, mono, { fontSize: 11 }]} numberOfLines={1} ellipsizeMode="head">{workspace.cwd}</Text> : null}
+          </View>
           <Button
             title="Nuevo agente"
             variant="secondary"
@@ -70,30 +125,8 @@ export default function DesktopScreen() {
           />
         </View>
 
-        {state?.tabs.length ? (
-          state.tabs.map((tab) => (
-            <Pressable
-              key={tab.id}
-              onPress={() =>
-                router.push({
-                  pathname: "/desktop/[id]/tab/[tabId]",
-                  params: { id: desktop.id, tabId: tab.id, title: tab.title },
-                })
-              }
-            >
-              {({ pressed }) => (
-                <Card style={{ opacity: pressed ? 0.7 : 1, gap: 4 }}>
-                  <Text style={styles.title} numberOfLines={1}>{tab.title || tab.agentLabel}</Text>
-                  <Text style={[styles.muted, mono, { fontSize: 12 }]} numberOfLines={1}>
-                    {tab.agentLabel} · {folderName(tab.cwd)}
-                  </Text>
-                </Card>
-              )}
-            </Pressable>
-          ))
-        ) : state ? (
-          <Text style={styles.muted}>No hay tabs abiertas.</Text>
-        ) : null}
+        {sessions.map((s) => <SessionRow key={s.id} session={calling.has(s.id) ? { ...s, state: "waiting" } : s} desktopId={desktop.id} />)}
+        {state && sessions.length === 0 ? <Text style={styles.muted}>No hay sesiones abiertas.</Text> : null}
 
         <Button title="Olvidar esta computadora" variant="ghost" onPress={forget} style={{ marginTop: 24 }} />
       </ScrollView>

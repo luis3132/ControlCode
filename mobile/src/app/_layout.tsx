@@ -45,6 +45,7 @@ export default function RootLayout() {
           <Stack.Screen name="pair" options={{ title: "Agregar computadora", presentation: "modal" }} />
           <Stack.Screen name="desktop/[id]/index" options={{ title: "" }} />
           <Stack.Screen name="desktop/[id]/launch" options={{ title: "Nuevo agente", presentation: "modal" }} />
+          <Stack.Screen name="desktop/[id]/session/[tabId]" options={{ title: "" }} />
           <Stack.Screen name="desktop/[id]/tab/[tabId]" options={{ title: "" }} />
         </Stack>
       </DesktopsProvider>

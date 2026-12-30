@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { create } from "zustand";
 
+import { usePhoneState } from "@/features/remote/phone/state";
 import { useTabsStore } from "@/features/tabs/store";
 
 import { ptyOutputTotals } from "./ipc";
@@ -51,7 +52,8 @@ export function useTerminalActivityWatch() {
     const pulses = new Map<string, Pulse>();
     let busy = false;
     const look = async () => {
-      if (busy || document.hidden) return;
+      // Con la ventana oculta no hay a quién mostrárselo, salvo que se mire desde el teléfono.
+      if (busy || (document.hidden && !usePhoneState.getState().online)) return;
       const tabs = useTabsStore.getState().tabs.filter((tab) => tab.ptyId != null && tab.mode !== "html");
       busy = true;
       const totals = tabs.length > 0 ? await ptyOutputTotals(tabs.map((tab) => tab.ptyId!)).catch(() => null) : {};

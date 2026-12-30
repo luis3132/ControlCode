@@ -8,10 +8,37 @@ export interface Tab {
   cwd: string;
 }
 
+export type SessionState = "waiting" | "working" | "done" | "starting" | "idle" | "asleep";
+
+/** Una sesión del workspace, con en qué anda. */
+export interface Session {
+  id: string;
+  title: string;
+  agentId: string;
+  agentLabel: string;
+  /** Su conversación se puede ver como chat. Si no, solo como terminal. */
+  chat: boolean;
+  /** `chat`: la maneja la app. `terminal`: corre la TUI en su consola. */
+  view: "chat" | "terminal";
+  /** Sus permisos se contestan desde el chat; si no, en su terminal. */
+  approvals: boolean;
+  state: SessionState;
+  since: number | null;
+}
+
+/** La carpeta en la que se está trabajando en el PC, y lo que hay abierto ahí. */
+export interface Workspace {
+  cwd: string;
+  name: string;
+  sessions: Session[];
+}
+
 /** Un agente de la flota esperando permiso (`runs::PendingApproval`). */
 export interface Approval {
   id: string;
-  taskId: string;
+  taskId?: string | null;
+  /** La sesión que lo pide, si es de una. */
+  tabId?: string | null;
   toolName: string;
   input: Record<string, unknown>;
   askedAt: number;
@@ -32,7 +59,10 @@ export interface Ask {
 export interface DesktopState {
   name: string;
   version: string;
+  /** Las de todas las carpetas. */
   tabs: Tab[];
+  /** El workspace actual. `null` = no hay nada abierto; sin definir = un PC anterior. */
+  workspace?: Workspace | null;
   approvals: Approval[];
   asks: Ask[];
 }

@@ -99,25 +99,65 @@ secreto prueba ante el PC que quien escribe es quien escaneó el QR.
 
 | Método | Parámetros | Respuesta |
 |---|---|---|
-| `state` | — | `{ name, version, tabs: Tab[], approvals: Approval[], asks: Ask[] }` |
+| `state` | — | `{ name, version, tabs: Tab[], approvals: Approval[], asks: Ask[], workspace: Workspace \| null }` |
 | `tab.attach` | `tabId` | `{ scrollback, running, cols, rows }` y después eventos `tab.data` |
 | `tab.detach` | `tabId` | `{}` |
 | `tab.send` | `tabId, text, enter?` (default `true`) | `{}` — escribe y confirma, como `ccode tab send` |
 | `tab.keys` | `tabId, data` | `{}` — bytes crudos (Ctrl-C = `\u0003`, Esc = `\u001b`, flechas…) |
 | `tab.create` | `cwd, agent, prompt?` | `{ tabId }` |
+| `chat.open` | `tabId` | `ChatSnapshot`, y después eventos `chat.patch` / `chat.reset` |
+| `chat.close` | `tabId` | `{}` |
+| `chat.earlier` | `tabId, before` (id de un item) | `{ items, hasMore }` — la página anterior |
+| `chat.send` | `tabId, text` | `{}` — con un turno corriendo, queda en cola |
+| `chat.stop` | `tabId` | `{}` |
+| `chat.options` | `tabId` | `{ models: [{id,label}], efforts: string[], modes: string[] }` |
+| `chat.set` | `tabId, model?, effort?, permissionMode?` | `{}` — solo cambia lo que viene |
+| `chat.view` | `tabId, view: "chat" \| "terminal"` | `{}` — pasa la sesión a ese modo |
 | `launch.options` | — | `{ agents: [{id,label}], folders: string[] }` |
 | `approval.decide` | `id, allow, remember?` | `{ decided: bool }` |
+| `approval.answer` | `id, answers: { pregunta: respuesta }` | `{ decided: bool }` — para `AskUserQuestion` |
 | `ask.answer` | `id, answer` | `{ answered: bool }` |
 | `push.register` | `token` | `{}` |
 | `unpair` | — | `{}` — el PC olvida este dispositivo |
 
 `Tab = { id, title, agentId, agentLabel, cwd, running }`
 
-`Approval = { id, taskId, toolName, input, askedAt, suggestedRule? }` — un agente de la flota
-esperando permiso.
+`Approval = { id, taskId?, tabId?, toolName, input, askedAt, suggestedRule? }` — un agente
+esperando permiso. Los textos largos de `input` llegan recortados (terminan en `…`).
 
 `Ask = { id, question, options: string[], placeholder?, taskId?, tabId?, cwd? }` — un agente
 preguntando algo (`ask_user`).
+
+`tab.create` abre en modo chat los agentes que la app sabe manejar.
+
+### El workspace y los chats
+
+`Workspace = { cwd, name, sessions: Session[] }` es la carpeta de la tab activa en la última
+ventana que se usó, con las sesiones abiertas ahí.
+
+`Session = { id, title, agentId, agentLabel, chat, view, approvals, state, since }`: `chat` dice
+si su conversación se puede pedir con `chat.open`; `view` es `"chat"` (los turnos los corre la
+app) o `"terminal"` (la TUI en su consola); `state` es `waiting`, `working`, `done`,
+`starting`, `idle` o `asleep`.
+
+Un chat viaja como **datos**, no como imagen ni como salida de terminal:
+
+```
+ChatSnapshot = { tabId, epoch, rev, items: ChatItem[], hasMore, meta }
+ChatPatch    = { tabId, epoch, base, rev, set?: ChatItem[], append?: [{ id, text }], meta? }
+```
+
+- `set` son items nuevos o que cambiaron, enteros; `append`, texto que se agrega al final de
+  uno que se está escribiendo.
+- Un cambio se aplica solo si `epoch` es el mismo y `base` es la `rev` que se tiene. Si no,
+  se perdió algo: se vuelve a pedir `chat.open`. Uno con `rev` ya vista se ignora.
+- `chat.reset` trae una foto nueva (empezó otra conversación, o cambió demasiado).
+- Los cambios pueden llegar **antes** que la respuesta de `chat.open`: hay que guardarlos.
+
+De una sesión en modo chat el texto llega mientras se escribe. De una que corre en la consola
+se lee su archivo de sesión cada 1,5 s, así que llega por mensajes; sus permisos, si la TUI los
+pide en pantalla, se contestan en la terminal. Los items van recortados para entrar en un
+frame. Los tipos exactos están en `mobile/src/lib/chat/types.ts`.
 
 ### Eventos (PC → móvil)
 
@@ -126,6 +166,9 @@ preguntando algo (`ask_user`).
 | `tab.data` | `{ tabId, data }` — salida nueva de una tab a la que el móvil está enganchado |
 | `tab.exit` | `{ tabId, code }` |
 | `tab.resize` | `{ tabId, cols, rows }` — la terminal del PC cambió de tamaño |
+| `workspace` | `{ workspace: Workspace \| null }` — cambió la carpeta, una sesión o en qué anda |
+| `chat.patch` | `ChatPatch` — de un chat abierto con `chat.open` |
+| `chat.reset` | `ChatSnapshot` |
 | `approvals` | `{ list: Approval[] }` — cada vez que cambia la cola |
 | `asks` | `{ list: Ask[] }` — cada vez que cambia |
 

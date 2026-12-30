@@ -11,3 +11,8 @@ pub mod session;
 mod test;
 
 pub use session::kill_all;
+
+/// ¿La app sabe manejar este agente en modo chat?
+pub fn supports(agent_id: &str) -> bool {
+    dialect::Harness::of(agent_id).is_some()
+}

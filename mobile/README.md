@@ -2,9 +2,13 @@
 
 Manejá los agentes de tu computadora desde el teléfono:
 
-- **Ver las tabs en vivo** — la terminal de cada agente, con el mismo tamaño que en el PC.
-- **Escribirles** — texto (se manda con Enter, como lo haría una persona) y teclas sueltas
-  para los menús de una TUI: Esc, Ctrl-C, Tab, flechas, 1/2/3.
+- **Ver el workspace actual** — las sesiones abiertas en la carpeta en la que estás, y en qué
+  anda cada una: trabajando, esperándote, terminó.
+- **Chatear con cada agente** — la conversación dibujada en el teléfono con los datos que
+  manda el PC, no una imagen de su pantalla: mensajes, herramientas, diffs, planes y
+  preguntas, en vivo. También parar el turno y cambiar modelo, esfuerzo y permisos.
+- **La terminal, cuando hace falta** — para las sesiones que corren en la consola, con
+  teclas sueltas para los menús de una TUI: Esc, Ctrl-C, Tab, flechas, 1/2/3.
 - **Abrir agentes** — elegís el agente, la carpeta y, si querés, el primer pedido.
 - **Aprobar permisos y contestar preguntas** — lo que la flota espera de vos y las
   preguntas de `ask_user`, con Permitir / Denegar / Permitir siempre.
@@ -73,8 +77,10 @@ cd ../relay && cargo build --release && cargo build --release --example echo_des
 
 ```
 src/
-  app/          pantallas (Expo Router): computadoras, emparejar, un PC, una tab, nuevo agente
+  app/          pantallas (Expo Router): computadoras, emparejar, un PC, una sesión, su terminal, nuevo agente
   components/   UI, tarjetas de permisos y preguntas, la terminal (xterm.js en una WebView)
+  components/chat/  la conversación: Markdown, herramientas, permisos y ajustes
+  lib/chat/     aplicar los cambios que manda el PC y entender Markdown (sin React Native)
   lib/          conexión con cada PC, almacenamiento seguro, notificaciones, emparejar
   protocol/     el protocolo sin React Native: base64url, cifrado, mensajes, cliente del relay
 scripts/

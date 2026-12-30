@@ -285,6 +285,9 @@ pub fn run() {
             crate::remote::remote_cancel_pairing,
             crate::remote::remote_devices,
             crate::remote::remote_remove_device,
+            crate::remote::remote_phone_state,
+            crate::remote::remote_publish_workspace,
+            crate::remote::remote_publish_chat,
             // Settings genéricos (key-value)
             crate::database::db_get_setting,
             super::blocking::db_set_setting,
@@ -313,6 +316,7 @@ pub fn run() {
             crate::chat::commands::chat_stop,
             crate::chat::commands::chat_running,
             crate::chat::commands::chat_transcript,
+            crate::chat::commands::chat_transcript_since,
             crate::chat::commands::chat_defaults,
             crate::chat::commands::chat_session_settings,
             crate::chat::models::chat_models,

@@ -12,6 +12,7 @@
 //! - [`client`] — la conexión al relay: reconecta sola y lleva la presencia.
 //! - [`handlers`] — lo que un teléfono puede pedir.
 //! - [`live`] — la salida de las tabs que un teléfono está mirando, en vivo.
+//! - [`chat`] — el workspace actual y sus conversaciones, como datos.
 //! - [`asks`] — las preguntas de los agentes (`ask_user`) que se pueden contestar desde ahí.
 //! - [`push`] — las notificaciones cuando el teléfono no está conectado.
 //!
@@ -23,6 +24,7 @@
 //! Configuración en cualquier momento.
 
 pub mod asks;
+mod chat;
 mod client;
 mod commands;
 mod config;
@@ -34,5 +36,6 @@ mod push;
 #[cfg(test)]
 mod test;
 
+pub use chat::*;
 pub use client::{on_approvals_changed, start};
 pub use commands::*;

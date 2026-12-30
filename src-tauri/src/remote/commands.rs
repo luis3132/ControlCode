@@ -6,7 +6,7 @@ use tauri::{AppHandle, Emitter};
 
 use super::client::{self, Status};
 use super::config::{self, RemoteConfig};
-use super::{devices, live, pairing};
+use super::{chat, devices, live, pairing};
 use crate::database::DbConnection;
 use controlcode_relay::protocol::{PairingCode, VERSION};
 
@@ -91,6 +91,8 @@ pub fn remote_remove_device(app: AppHandle, id: String, db: tauri::State<DbConne
         devices::list(&conn)?.into_iter().map(|d| d.id).collect()
     };
     live::unsubscribe(&id, None);
+    chat::unwatch(&id, None);
+    chat::announce(&app);
     client::rewatch(ids);
     let _ = app.emit("remote-devices", json!({}));
     Ok(())

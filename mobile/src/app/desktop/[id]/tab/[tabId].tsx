@@ -1,6 +1,7 @@
 import { Stack, useLocalSearchParams } from "expo-router";
+import { useHeaderHeight } from "expo-router/react-navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, TextInput, View } from "react-native";
+import { KeyboardAvoidingView, Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { TerminalView, type TerminalHandle } from "@/components/terminal/TerminalView";
@@ -32,6 +33,7 @@ export default function TabScreen() {
   const { id, tabId, title } = useLocalSearchParams<{ id: string; tabId: string; title?: string }>();
   const { conn, snapshot } = useDesktop(id);
   const insets = useSafeAreaInsets();
+  const headerHeight = useHeaderHeight();
   const term = useRef<TerminalHandle>(null);
   const [text, setText] = useState("");
   const [ended, setEnded] = useState<string | null>(null);
@@ -82,7 +84,7 @@ export default function TabScreen() {
   const tabTitle = title ?? snapshot?.state?.tabs.find((t) => t.id === tabId)?.title ?? "";
 
   return (
-    <KeyboardAvoidingView style={styles.screen} behavior={Platform.OS === "ios" ? "padding" : undefined} keyboardVerticalOffset={90}>
+    <KeyboardAvoidingView style={styles.screen} behavior="padding" keyboardVerticalOffset={headerHeight}>
       <Stack.Screen options={{ title: tabTitle }} />
       <TerminalView ref={term} />
       {ended || error || !online ? (

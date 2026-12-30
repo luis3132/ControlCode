@@ -1,7 +1,7 @@
 //! Tests del control remoto: las piezas puras, y la conexión entera contra un relay de
 //! verdad con un "teléfono" de prueba del otro lado.
 
-use super::{config, devices, handlers, live, pairing};
+use super::{chat, config, devices, handlers, live, pairing};
 use controlcode_relay::crypto::Keypair;
 use controlcode_relay::protocol::{self, ClientFrame, Inner, Role, ServerFrame};
 use futures_util::{SinkExt, StreamExt};
@@ -87,6 +87,63 @@ fn la_salida_no_parte_caracteres() {
     assert!(parts.iter().all(|p| p.len() <= 5));
     assert_eq!(parts.concat(), long);
     assert_eq!(handlers::tail("ñandú", 3), "dú");
+}
+
+/// El workspace del teléfono es el de la última ventana que se usó, y un cambio en otra no
+/// se lo cambia.
+#[test]
+fn el_workspace_actual_es_el_de_la_ultima_ventana_usada() {
+    let mut w = chat::Workspaces::default();
+    let both = ["a".to_string(), "b".to_string()];
+    assert!(w.publish("a", json!({ "cwd": "/uno" }), vec!["t1".into()], false, &both), "la primera vale aunque no tenga el foco");
+    assert!(!w.publish("b", json!({ "cwd": "/dos" }), vec!["t2".into()], false, &both));
+    assert_eq!(w.current()["cwd"], "/uno");
+    assert!(w.publish("b", json!({ "cwd": "/dos" }), vec!["t2".into()], true, &both));
+    assert_eq!(w.current()["cwd"], "/dos");
+    assert!(!w.publish("b", json!({ "cwd": "/dos" }), vec!["t2".into()], true, &both), "lo mismo no se avisa");
+    // Una tab se encuentra en su ventana, sea o no la actual.
+    assert_eq!(w.window_of("t1").as_deref(), Some("a"));
+    assert_eq!(w.window_of("t9"), None);
+    // Se cerró la que mandaba.
+    assert!(w.publish("a", json!({ "cwd": "/uno" }), vec!["t1".into()], false, &["a".to_string()]));
+    assert_eq!(w.window_of("t2"), None);
+}
+
+#[test]
+fn un_chat_le_llega_solo_a_quien_lo_tiene_abierto() {
+    let mut w = chat::Watchers::default();
+    w.add("k1", "t1");
+    w.add("k1", "t1");
+    w.add("k1", "t2");
+    w.add("k2", "t1");
+    assert_eq!(w.devices_of("t1"), ["k1", "k2"]);
+    assert_eq!(w.tabs(), ["t1", "t2"]);
+    w.remove("k1", Some("t1"));
+    assert_eq!(w.devices_of("t1"), ["k2"]);
+    w.remove("k1", None);
+    assert_eq!(w.tabs(), ["t1"]);
+}
+
+/// Un permiso para escribir un archivo enorme llega recortado, pero llega.
+#[test]
+fn un_permiso_enorme_entra_en_un_mensaje() {
+    let big = |id: usize| crate::runs::PendingApproval {
+        id: id.to_string(),
+        task_id: None,
+        tab_id: Some("t1".into()),
+        cwd: None,
+        tool_use_id: None,
+        tool_name: "Write".into(),
+        input: json!({ "file_path": "/a.txt", "content": "ñ".repeat(2_000_000) }),
+        asked_at: 0,
+        suggested_rule: None,
+    };
+    let one = chat::approvals(&[big(1)]);
+    assert_eq!(one[0]["input"]["file_path"], "/a.txt");
+    assert!(one[0]["input"]["content"].as_str().unwrap().ends_with('…'));
+    let many = chat::approvals(&(0..30).map(big).collect::<Vec<_>>());
+    assert_eq!(many.as_array().unwrap().len(), 30, "no se pierde ninguno");
+    assert!(many.to_string().len() < protocol::MAX_FRAME_BYTES / 2);
 }
 
 // ── La conexión entera ───────────────────────────────────────────

@@ -32,9 +32,12 @@ export default function Launch() {
   useEffect(() => {
     conn?.launchOptions()
       .then((o) => {
-        setOptions(o);
         setAgent(o.agents.find((a) => a.id !== "bash")?.id ?? o.agents[0]?.id ?? null);
-        setFolder(o.folders[0] ?? null);
+        // Arriba y elegida, la carpeta del workspace en el que se está.
+        const here = conn.snapshot.state?.workspace?.cwd;
+        const folders = here ? [here, ...o.folders.filter((f) => f !== here)] : o.folders;
+        setOptions({ ...o, folders });
+        setFolder(folders[0] ?? null);
       })
       .catch((e) => setError(e instanceof Error ? e.message : String(e)));
   }, [conn]);
@@ -48,7 +51,8 @@ export default function Launch() {
       const { tabId } = await conn.request<{ tabId: string }>("tab.create", { cwd: folder, agent, prompt }, 90_000);
       await conn.refresh();
       router.dismiss();
-      router.push({ pathname: "/desktop/[id]/tab/[tabId]", params: { id: desktop.id, tabId } });
+      const asChat = conn.snapshot.state?.workspace?.sessions.find((s) => s.id === tabId)?.chat ?? agent !== "bash";
+      router.push({ pathname: asChat ? "/desktop/[id]/session/[tabId]" : "/desktop/[id]/tab/[tabId]", params: { id: desktop.id, tabId } });
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {

@@ -10,6 +10,8 @@ import { runCanvasRequest, type CanvasRequest } from "@/features/canvas/agentBri
 import type { ViewOwner } from "@/features/tabs/viewTabs";
 import { useRunsStore } from "@/features/runs/store";
 import { useAskStore } from "@/features/ask/askStore";
+import { CHAT_AGENTS } from "@/features/chat/harness";
+import { runPhoneChat } from "@/features/remote/phone/publisher";
 import { respondToCli } from "./ipc";
 
 /**
@@ -89,6 +91,10 @@ async function handleCreateTab(args: Record<string, unknown>): Promise<unknown> 
   // falló si alguno no existía (ver `resolve_prelaunch_steps`).
   const prelaunch = Array.isArray(args.prelaunch) ? (args.prelaunch as PrelaunchStep[]) : [];
   const tabId = useTabsStore.getState().addTab({ cwd, agent, accountId, prelaunch });
+  // Desde el teléfono se abre directo en modo chat, si la app sabe manejar ese agente. En el
+  // mismo tick que la crea: así nunca llega a montarse su terminal.
+  const html = args.mode === "html" && CHAT_AGENTS.includes(agent.id);
+  if (html) useTabsStore.getState().updateTab(tabId, { mode: "html" });
 
   // Mismo gate que el wizard del "+": las skills tienen que estar en disco antes de que
   // el proceso arranque. Se espera acá (y no solo se registra) para que la CLI no
@@ -104,7 +110,7 @@ async function handleCreateTab(args: Record<string, unknown>): Promise<unknown> 
 
   // `accountId` viaja de vuelta para que el orquestador pueda comprobar con qué cuenta
   // quedó la tab sin tener que consultarlo aparte.
-  return { tabId, cwd, agentId: agent.id, agentLabel: agent.label, accountId: accountId ?? null };
+  return { tabId, cwd, agentId: agent.id, agentLabel: agent.label, accountId: accountId ?? null, ...(html ? { mode: "html" } : {}) };
 }
 
 function handleCloseTab(args: Record<string, unknown>): unknown {
@@ -222,6 +228,7 @@ async function handle(command: string, args: Record<string, unknown>): Promise<u
     case "browser.run": return handleBrowser(args);
     case "canvas.run": return handleCanvas(args);
     case "user.ask": return handleAsk(args);
+    case "phone.chat": return runPhoneChat(args);
     default: throw new Error(`El frontend no sabe atender '${command}'`);
   }
 }

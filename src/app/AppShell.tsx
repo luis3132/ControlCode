@@ -31,6 +31,7 @@ import { useMacApp } from "@/app/mac/useMacApp";
 import { useGlobalShortcuts } from "@/app/useGlobalShortcuts";
 import { VIEW_OVERLAY_ID } from "@/shared/ui/ViewModal";
 import { AppExitListener } from "@/app/AppExitListener";
+import { PhoneBridge } from "@/features/remote/phone/PhoneBridge";
 import { SyncRunner } from "@/features/sync/SyncRunner";
 import { UpdateNotifier } from "@/features/updates/UpdateNotifier";
 import { ApprovalToast } from "@/features/runs/ApprovalToast";
@@ -230,6 +231,7 @@ export function AppShell() {
       {!IS_MAC && !fullscreen && <ResizeHandles />}
       <AppExitListener />
       <SyncRunner />
+      <PhoneBridge />
       {/* Los eventos de las extensiones y sus vistas laterales. */}
       <ExtensionsHost />
       {/* Los avisos de la esquina, apilados: un permiso pendiente arriba de la versión

@@ -790,15 +790,24 @@ pub async fn run_answer_question(
     approval_id: String,
     answers: std::collections::HashMap<String, String>,
 ) -> Result<bool, String> {
-    let Some(pending) = broker::get(&approval_id) else {
-        supervisor::notify_approvals(&app);
+    answer_question(&app, &approval_id, answers)
+}
+
+/// Contesta un `AskUserQuestion`, venga de la ventana o del teléfono. `false` si ya no espera.
+pub fn answer_question(
+    app: &AppHandle,
+    approval_id: &str,
+    answers: std::collections::HashMap<String, String>,
+) -> Result<bool, String> {
+    let Some(pending) = broker::get(approval_id) else {
+        supervisor::notify_approvals(app);
         return Ok(false);
     };
     if !broker::is_question(&pending.tool_name) {
         return Err(format!("'{}' no es una pregunta", pending.tool_name));
     }
-    let decided = broker::decide_with_input(&approval_id, with_answers(&pending.input, answers));
-    supervisor::notify_approvals(&app);
+    let decided = broker::decide_with_input(approval_id, with_answers(&pending.input, answers));
+    supervisor::notify_approvals(app);
     Ok(decided)
 }
 

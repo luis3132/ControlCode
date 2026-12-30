@@ -801,3 +801,25 @@ fn las_herramientas_de_cada_cli_llevan_los_nombres_de_claude() {
     let raw = serde_json::json!({"foo": 1});
     assert_eq!(chat_tool("whatever", &raw), ("whatever".to_string(), raw));
 }
+
+/// El teléfono sigue una sesión de la consola pidiendo solo lo nuevo; si lo ya leído
+/// cambió (se rebobinó), le llega entera otra vez.
+#[test]
+fn el_transcript_llega_de_a_lo_que_se_agrega() {
+    use super::commands::{page_since, TranscriptMark};
+    use super::parse::ChatEvent;
+    let ev = |t: &str| ChatEvent::User { text: t.into(), images: 0 };
+    let mark = |p: &super::commands::TranscriptPage| TranscriptMark { total: p.total, digest: p.digest.clone(), stamp: p.stamp.clone() };
+
+    let first = page_since(vec![ev("a"), ev("b")], "1".into(), None).unwrap();
+    assert_eq!((first.from, first.total, first.events.len()), (0, 2, 2));
+    assert!(page_since(vec![ev("a"), ev("b")], "2".into(), Some(&mark(&first))).is_none());
+
+    let more = page_since(vec![ev("a"), ev("b"), ev("c")], "3".into(), Some(&mark(&first))).unwrap();
+    assert_eq!((more.from, more.events.clone()), (2, vec![ev("c")]));
+
+    let rewound = page_since(vec![ev("a"), ev("x"), ev("y")], "4".into(), Some(&mark(&more))).unwrap();
+    assert_eq!((rewound.from, rewound.events.len()), (0, 3));
+    let shorter = page_since(vec![ev("a")], "5".into(), Some(&mark(&more))).unwrap();
+    assert_eq!((shorter.from, shorter.events.len()), (0, 1));
+}

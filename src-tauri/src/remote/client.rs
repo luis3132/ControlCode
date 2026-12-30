@@ -200,12 +200,16 @@ async fn session(url: &str, token: Option<String>, keys: &Keypair, host: &Arc<dy
                     Ok(ServerFrame::Msg { from, body }) => incoming_message(host, keys, from, &body),
                     Ok(ServerFrame::Presence { id, online }) => {
                         if online { lock(&ONLINE).insert(id.clone()); } else { lock(&ONLINE).remove(&id); }
-                        if !online { super::live::unsubscribe(&id, None); }
+                        if !online {
+                            super::live::unsubscribe(&id, None);
+                            super::chat::unwatch(&id, None);
+                        }
                         host.presence_changed(&id, online);
                     }
                     Ok(ServerFrame::Undelivered { to }) => {
                         if lock(&ONLINE).remove(&to) {
                             super::live::unsubscribe(&to, None);
+                            super::chat::unwatch(&to, None);
                             host.presence_changed(&to, false);
                         }
                     }
@@ -264,6 +268,7 @@ pub async fn run_forever(url: String, token: Option<String>, keys: Keypair, host
         *lock(&OUTBOX) = None;
         let dropped: Vec<String> = lock(&ONLINE).drain().collect();
         super::live::clear();
+        super::chat::clear();
         for id in dropped {
             host.presence_changed(&id, false);
         }
@@ -305,10 +310,12 @@ impl Host for AppHost {
             let _ = super::devices::touch(&conn, id);
         }
         let _ = self.app.emit("remote-devices", json!({}));
+        super::chat::announce(&self.app);
     }
 
     fn status_changed(&self, status: &Status) {
         let _ = self.app.emit("remote-status", status);
+        super::chat::announce(&self.app);
     }
 }
 
@@ -320,6 +327,7 @@ pub fn start(app: &AppHandle) {
     *lock(&OUTBOX) = None;
     lock(&ONLINE).clear();
     super::live::clear();
+    super::chat::clear();
 
     let app = app.clone();
     let task = tauri::async_runtime::spawn(async move {
@@ -348,7 +356,7 @@ pub fn start(app: &AppHandle) {
 /// La cola de permisos cambió: se la manda a los teléfonos conectados, y a los que no
 /// están, una notificación por cada pedido nuevo.
 pub fn on_approvals_changed(app: &AppHandle, pending: &[crate::runs::PendingApproval]) {
-    broadcast("approvals", json!({ "list": pending }));
+    broadcast("approvals", json!({ "list": super::chat::approvals(pending) }));
     let fresh = {
         let mut seen = lock(&NOTIFIED);
         let ids: HashSet<String> = pending.iter().map(|p| p.id.clone()).collect();

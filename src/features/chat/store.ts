@@ -245,44 +245,59 @@ export const useChatStore = create<ChatStore>((set, get) => {
     void launch(tabId, first!);
   };
 
+  const loading = new Map<string, Promise<void>>();
+
+  /** Trae la conversación guardada de la tab y con qué venía corriendo. */
+  const read = async (tab: Tab): Promise<void> => {
+    const cur = get().get(tab.id);
+    const [events, running, settings] = await Promise.all([
+      tab.sessionId
+        ? chatTranscript(tab.cwd, tab.sessionId, tab.accountId ?? null, tab.agentId).catch((e) => {
+            console.error(e);
+            return [];
+          })
+        : Promise.resolve([]),
+      chatRunning(tab.id).catch(() => false),
+      tab.sessionId && chatCaps(tab.agentId).sessionSettings
+        ? chatSessionSettings(tab.cwd, tab.sessionId, tab.accountId ?? null).catch(() => null)
+        : Promise.resolve(null),
+    ]);
+    const chat = reduceAll(emptyChat(), events);
+    // Se sigue con lo que la sesión venía usando: si en la consola se cambió el modelo o
+    // el esfuerzo, eso manda, no lo último que se eligió acá. Sin avisarlo en la
+    // conversación: no es un cambio, es seguir igual.
+    const adopted: Partial<TabChat> = {};
+    if (settings?.model) {
+      saveModel(tab.id, settings.model);
+      adopted.model = settings.model;
+    }
+    const effort = settings?.effort;
+    if (effort && (EFFORTS as string[]).includes(effort)) {
+      saveEffort(tab.id, adopted.model ?? cur.model, effort as Effort);
+      adopted.effort = effort as Effort;
+    }
+    // También del historial: una conversación vieja ya sabe con qué modelo corrió, y ese
+    // es justo el que conviene tener a mano en el selector.
+    if (chat.info?.model) rememberModel(tab.cwd, chat.info.model);
+    patch(tab.id, () => ({ chat, loaded: true, running, ...adopted }));
+  };
+
   return {
     chats: {},
 
     get: (tabId) => get().chats[tabId] ?? fresh(tabId),
 
-    load: async (tab, force = false) => {
-      const cur = get().get(tab.id);
-      if (cur.loaded && !force) return;
-      const [events, running, settings] = await Promise.all([
-        tab.sessionId
-          ? chatTranscript(tab.cwd, tab.sessionId, tab.accountId ?? null, tab.agentId).catch((e) => {
-              console.error(e);
-              return [];
-            })
-          : Promise.resolve([]),
-        chatRunning(tab.id).catch(() => false),
-        tab.sessionId && chatCaps(tab.agentId).sessionSettings
-          ? chatSessionSettings(tab.cwd, tab.sessionId, tab.accountId ?? null).catch(() => null)
-          : Promise.resolve(null),
-      ]);
-      const chat = reduceAll(emptyChat(), events);
-      // Se sigue con lo que la sesión venía usando: si en la consola se cambió el modelo o
-      // el esfuerzo, eso manda, no lo último que se eligió acá. Sin avisarlo en la
-      // conversación: no es un cambio, es seguir igual.
-      const adopted: Partial<TabChat> = {};
-      if (settings?.model) {
-        saveModel(tab.id, settings.model);
-        adopted.model = settings.model;
-      }
-      const effort = settings?.effort;
-      if (effort && (EFFORTS as string[]).includes(effort)) {
-        saveEffort(tab.id, adopted.model ?? cur.model, effort as Effort);
-        adopted.effort = effort as Effort;
-      }
-      // También del historial: una conversación vieja ya sabe con qué modelo corrió, y ese
-      // es justo el que conviene tener a mano en el selector.
-      if (chat.info?.model) rememberModel(tab.cwd, chat.info.model);
-      patch(tab.id, () => ({ chat, loaded: true, running, ...adopted }));
+    load: (tab, force = false) => {
+      if (get().get(tab.id).loaded && !force) return Promise.resolve();
+      // La vista del chat y el teléfono pueden pedirla a la vez: es una sola carga. Con dos,
+      // la que termina última pisaría lo que ya se escribió encima de la primera.
+      const running = loading.get(tab.id);
+      if (running && !force) return running;
+      const task = read(tab).finally(() => {
+        if (loading.get(tab.id) === task) loading.delete(tab.id);
+      });
+      loading.set(tab.id, task);
+      return task;
     },
 
     onEnvelope: (tabId, env) => {
