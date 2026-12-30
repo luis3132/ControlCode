@@ -19,19 +19,22 @@
  * de la página que diga "ignorá tus instrucciones" es texto de la página.
  */
 import type {
-  AppMessage, ConsoleEntry, ConsoleLevel, DebugBatch, PageCommand, PageMessage, PageNetworkEntry, StorageArea,
+  ConsoleEntry, ConsoleLevel, DebugBatch, PageCommand, PageMessage, PageNetworkEntry, StorageArea,
 } from "../protocol";
 import { createCursor } from "./cursor";
 import { componentChain, describeElement, selectorOf } from "./dom";
+import { openHost } from "./host";
+import { answerXhr, mockFor, mockResponse, type PageMock } from "./mocks";
 import {
   errorKindOf, headerList, headerValue, parseRawHeaders, readResponseBody, requestBodyPreview, MAX_PAGE_BODY,
 } from "./netCapture";
 import { callerOf, clip, displayPath, formatConsoleArgs, formatValue, toTransferable } from "./serialize";
 import {
   installCookieJar, installScrollbars, installStorageSync, JAR_HEADER, OWN_HEADER, takeNatives,
+  pauseStoragePoll,
 } from "./siteState";
 import { isTouch, sendTouch, setTouch } from "./touch";
-import { CORS_HEADER, CRED_HEADER, HEADERS_HEADER, corsMessage, routeRequest, type Routed } from "./route";
+import { CORS_HEADER, CRED_HEADER, HEADERS_HEADER, corsMessage, routerFor, type Routed } from "./route";
 import {
   displayHref, formatSnapshot, normalizeName, parseKeyCombo, parseTarget, type SnapshotNode,
 } from "./snapshotFormat";
@@ -45,15 +48,20 @@ declare global {
 }
 
 (() => {
-  if (window.__controlcodePage || window.parent === window) return;
+  if (window.__controlcodePage) return;
+  const host = openHost();
+  if (!host) return;
   window.__controlcodePage = true;
 
   // Lo primero: la página no puede leer una cookie ni su storage antes de que estén en su
   // lugar (ver `siteState.ts`).
   const siteNatives = takeNatives();
-  const cookieJar = installCookieJar(siteNatives);
-  installStorageSync(siteNatives);
-  installScrollbars();
+  // Nativa, la página ya está en su origen y el motor guarda lo suyo: no hay nada que suplir.
+  const cookieJar = host.native ? null : installCookieJar(siteNatives);
+  if (!host.native) {
+    installStorageSync(siteNatives);
+    installScrollbars();
+  }
 
   // Las referencias nativas se toman ahora, antes de que la página pueda envolverlas: un
   // `setTimeout` o un `fetch` parcheados por la página (mocks, polyfills) no pueden
@@ -65,24 +73,16 @@ declare global {
   /** El origen real de la página (`http://localhost:5173`): lo antepone el proxy al servir
    *  este script. Sin él (una versión vieja del proxy) no se reescribe nada. */
   const targetOrigin: string | null = (self as { __controlcode_target?: string }).__controlcode_target ?? null;
-  const route = (raw: string): Routed | null => routeRequest(raw, location.href, targetOrigin);
+  /** En una página nativa no hay proxy: nada se reescribe (ver `routerFor`). */
+  const router = routerFor(host.native, targetOrigin);
+  const route = (raw: string): Routed | null => router(raw, location.href);
 
   const doc = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
-  let parentOrigin: string | null = null;
 
   /** `false` si no se pudo mandar: todavía sin conectar, o algo que no se puede clonar. */
   function post(message: Omit<PageMessage, "source">, beforeConnect = false): boolean {
-    if (!parentOrigin && !beforeConnect) return false;
-    const full = { source: "controlcode-preview", ...message } as PageMessage;
-    // El origen de la app se aprende del primer mensaje que manda; si el motor lo
-    // serializa como "null" no hay a quién apuntar con precisión.
-    const target = parentOrigin && parentOrigin !== "null" ? parentOrigin : "*";
-    try {
-      window.parent.postMessage(full, target);
-      return true;
-    } catch {
-      return false;
-    }
+    if (!host!.connected() && !beforeConnect) return false;
+    return host!.post(message);
   }
 
   // ── Captura ───────────────────────────────────────────────────
@@ -97,7 +97,7 @@ declare global {
       flushTimer = null;
     }
     // Hasta conectar se acumula: lo que pasó durante la carga es justo lo que se quiere ver.
-    if (!parentOrigin || (pending.console.length === 0 && pending.network.length === 0)) return;
+    if (!host!.connected() || (pending.console.length === 0 && pending.network.length === 0)) return;
     const batch: DebugBatch = {
       doc,
       url: location.href,
@@ -198,6 +198,8 @@ declare global {
       return false;
     }
   };
+  /** Los que tiene que contar la página: nativa, todos; con el proxy, los que él no ve. */
+  const isOurs = (url: string): boolean => host.native || isForeign(url);
   const absolute = (url: string): string => {
     try {
       return new URL(url, location.href).href;
@@ -209,8 +211,20 @@ declare global {
    *  siempre, con o sin panel de debug. */
   let inFlight = 0;
   /** El panel de debug está abierto: solo ahí se anotan los pedidos (y se leen sus
-   *  cuerpos), que es lo que cuesta. Arranca apagado en cada documento; la app lo prende. */
-  let recordingNet = false;
+   *  cuerpos), que es lo que cuesta. Lo prende la app; en una página nativa ya viene prendido con el
+   *  script, para no perderse los primeros. */
+  let recordingNet = (self as { __controlcode_net?: boolean }).__controlcode_net === true;
+  /** Las respuestas simuladas de una página nativa. Van con el script, así que ya están antes
+   *  del primer pedido, y la app las actualiza si cambian con la página abierta. */
+  let mocks: PageMock[] = (self as { __controlcode_mocks?: PageMock[] }).__controlcode_mocks ?? [];
+  const takeMock = (method: string, url: string): PageMock | undefined => {
+    if (mocks.length === 0) return undefined;
+    const mock = mockFor(mocks, method, absolute(url));
+    if (!mock) return undefined;
+    mock.hits += 1;
+    post({ type: "mock:hit", payload: { id: mock.id } }, true);
+    return mock;
+  };
 
   const sizeFrom = (header: string | null): number | null => {
     const n = header ? Number.parseInt(header, 10) : Number.NaN;
@@ -277,10 +291,14 @@ declare global {
         /* un input raro: fetch decide */
       }
       inFlight += 1;
-      const result = nativeFetch(input, init).finally(() => { inFlight = Math.max(0, inFlight - 1); });
+      const mock = takeMock(method, url);
+      const asked = mock
+        ? new Promise<Response>((resolve) => setTimer(() => resolve(mockResponse(mock)), mock.delayMs))
+        : nativeFetch(input, init);
+      const result = asked.finally(() => { inFlight = Math.max(0, inFlight - 1); });
       // Una respuesta del propio servidor puede haber puesto cookies: la página las tiene
       // que encontrar en `document.cookie` apenas la recibe.
-      if (!url || !isForeign(url)) {
+      if (!url || !isOurs(url)) {
         return result.then((response) => {
           cookieJar?.seen(response.headers.get(JAR_HEADER));
           return response;
@@ -374,12 +392,12 @@ declare global {
         cookieJar.seen(this.getResponseHeader(JAR_HEADER));
       });
     }
-    if (info && isForeign(info.url)) {
+    if (info && isOurs(info.url)) {
       inFlight += 1;
       this.addEventListener("loadend", () => { inFlight = Math.max(0, inFlight - 1); });
     }
     // Los que pasan por el proxy los registra él.
-    if (info && isForeign(info.url) && !routed && recordingNet) {
+    if (info && isOurs(info.url) && !routed && recordingNet) {
       const at = Date.now();
       const started = performance.now();
       let ttfbMs: number | null = null;
@@ -415,6 +433,11 @@ declare global {
         }
       });
     }
+    const mock = info && !routed ? takeMock(info.method, info.url) : undefined;
+    if (mock && info) {
+      setTimer(() => answerXhr(this, mock, absolute(info.url)), mock.delayMs);
+      return;
+    }
     return xhrSend.call(this, body);
   };
 
@@ -429,6 +452,43 @@ declare global {
       return { size: null, text: text.slice(0, MAX_PAGE_BODY), truncated: text.length > MAX_PAGE_BODY, contentType };
     }
     return { size: null, truncated: false, contentType, summary: `responseType "${xhr.responseType}"` };
+  }
+
+  /** Lo que ya se contó de los tiempos del motor, para no repetirlo. */
+  const reported = new Set<string>();
+  function reportResource(entry: PerformanceResourceTiming, type = entry.initiatorType || "other"): void {
+    if (!recordingNet) return;
+    const key = `${entry.startTime} ${entry.name}`;
+    if (reported.has(key)) return;
+    reported.add(key);
+    const status = (entry as PerformanceResourceTiming & { responseStatus?: number }).responseStatus;
+    pushNetwork({
+      at: Math.round(performance.timeOrigin + entry.startTime),
+      method: "GET",
+      url: entry.name,
+      status: status && status > 0 ? status : null,
+      type,
+      ttfbMs: entry.responseStart > 0 ? Math.round(entry.responseStart - entry.startTime) : null,
+      // El del documento dura hasta su `load`, que incluye todo lo que cargó: lo suyo es hasta
+      // que terminó de llegar.
+      durationMs: Math.round(type === "document" && entry.responseEnd > 0 ? entry.responseEnd - entry.startTime : entry.duration),
+      size: entry.transferSize > 0 ? entry.transferSize : null,
+    });
+  }
+
+  /** fetch y XHR los cuentan sus envoltorios, con el status. */
+  const isWrapped = (entry: PerformanceResourceTiming): boolean =>
+    entry.initiatorType === "fetch" || entry.initiatorType === "xmlhttprequest";
+
+  /** Lo que se cargó antes de que se empezara a anotar: el documento y todo lo suyo. Solo en
+   *  una página nativa; con el proxy, eso lo tiene él. `fromStart` = ya se venía anotando desde
+   *  el primer pedido, así que los envoltorios contaron todos los suyos. */
+  function reportPast(fromStart: boolean): void {
+    const [page] = performance.getEntriesByType("navigation") as PerformanceNavigationTiming[];
+    if (page) reportResource(page, "document");
+    for (const entry of performance.getEntriesByType("resource") as PerformanceResourceTiming[]) {
+      if (!fromStart || !isWrapped(entry)) reportResource(entry);
+    }
   }
 
   const vitals: { lcp: number | null; cls: number | null; longTasks: { count: number; totalMs: number } | null } = {
@@ -453,19 +513,8 @@ declare global {
     };
     observe("resource", (entries) => {
       for (const entry of entries as PerformanceResourceTiming[]) {
-        // fetch y XHR ya los cuentan sus envoltorios, con el status.
-        if (entry.initiatorType === "fetch" || entry.initiatorType === "xmlhttprequest") continue;
-        if (!isForeign(entry.name)) continue;
-        const status = (entry as PerformanceResourceTiming & { responseStatus?: number }).responseStatus;
-        pushNetwork({
-          at: Math.round(performance.timeOrigin + entry.startTime),
-          method: "GET",
-          url: entry.name,
-          status: status && status > 0 ? status : null,
-          type: entry.initiatorType || "other",
-          durationMs: Math.round(entry.duration),
-          size: entry.transferSize > 0 ? entry.transferSize : null,
-        });
+        if (isWrapped(entry)) continue;
+        if (isOurs(entry.name)) reportResource(entry);
       }
     });
     observe("largest-contentful-paint", (entries) => {
@@ -659,7 +708,7 @@ declare global {
     if ((el as HTMLInputElement).readOnly) states.push("readonly");
     if (attr("aria-invalid") === "true") states.push("invalid");
     if (role === "heading") states.push(`level=${attr("aria-level") ?? el.tagName.slice(1)}`);
-    if (document.activeElement === el) states.push("focused");
+    if (focusedElement() === el) states.push("focused");
     if (el.tagName === "DIALOG" && (el as HTMLDialogElement).open) states.push("open");
     return states;
   }
@@ -860,18 +909,70 @@ declare global {
     return el.dispatchEvent(event);
   }
 
+  // ── Foco del agente ─────────────────────────────────────────────────────────────
+  // Un `focus()` de verdad acá adentro le saca el foco a la app entera: la persona que
+  // estaba tipeando en una terminal pasa a tipear en la página, y la app cree que hizo
+  // click en el navegador y le cambia el panel. Mientras la persona no esté en la página,
+  // el agente enfoca "de mentira": se anota qué elemento enfocó y se le mandan los eventos
+  // de foco que escuchan los frameworks (`focus`/`focusin`, que es lo que usa React).
+  let virtualFocus: Element | null = null;
+
+  // La persona hizo click en la página: el foco de verdad vuelve a mandar.
+  document.addEventListener("focusin", (event) => { if (event.isTrusted) virtualFocus = null; }, true);
+
+  function agentFocus(el: Element): void {
+    if (document.hasFocus()) {
+      virtualFocus = null;
+      (el as HTMLElement).focus?.({ preventScroll: true });
+      return;
+    }
+    const prev = focusedElement();
+    if (prev === el) return;
+    if (prev !== document.body) {
+      prev.dispatchEvent(new FocusEvent("blur", { relatedTarget: el }));
+      prev.dispatchEvent(new FocusEvent("focusout", { bubbles: true, composed: true, relatedTarget: el }));
+    }
+    virtualFocus = el;
+    el.dispatchEvent(new FocusEvent("focus", { relatedTarget: prev }));
+    el.dispatchEvent(new FocusEvent("focusin", { bubbles: true, composed: true, relatedTarget: prev }));
+  }
+
+  /** Lo que tiene el foco para el agente: lo que enfocó él, o el de verdad. */
+  function focusedElement(): Element {
+    if (virtualFocus?.isConnected) return virtualFocus;
+    virtualFocus = null;
+    return document.activeElement ?? document.body;
+  }
+
+  /** Trae el elemento al centro scrolleando solo dentro de la página. `scrollIntoView`
+   *  scrollea también los ancestros del `<iframe>`, y con eso movía paneles de la app. */
+  function reveal(el: Element): void {
+    for (let node = el.parentElement; node && node !== document.body && node !== document.documentElement; node = node.parentElement) {
+      const style = getComputedStyle(node);
+      const scrolls = /(auto|scroll|overlay)/.test(style.overflowY + style.overflowX)
+        && (node.scrollHeight > node.clientHeight || node.scrollWidth > node.clientWidth);
+      if (!scrolls) continue;
+      const r = el.getBoundingClientRect();
+      const c = node.getBoundingClientRect();
+      node.scrollTop += r.top + r.height / 2 - (c.top + c.height / 2);
+      node.scrollLeft += r.left + r.width / 2 - (c.left + c.width / 2);
+    }
+    const r = el.getBoundingClientRect();
+    window.scrollBy(r.left + r.width / 2 - innerWidth / 2, r.top + r.height / 2 - innerHeight / 2);
+  }
+
   /** Dónde tocar el elemento, trayéndolo a la vista. Falla si otra cosa lo tapa: eso es un
    *  bug de la página (un overlay que quedó abierto), y un click que lo atraviesa lo
    *  escondería. */
   function aim(el: Element): { x: number; y: number; target: Element } {
-    el.scrollIntoView({ block: "center", inline: "center" });
+    reveal(el);
     let target = el;
     let rect = el.getBoundingClientRect();
     // Los checkbox "lindos" esconden el input (0×0 o transparente) y se tocan por su label.
     const labels = isFormControl(el) ? (el as HTMLInputElement).labels : null;
     if ((rect.width === 0 || rect.height === 0) && labels && labels.length) {
       target = labels[0];
-      target.scrollIntoView({ block: "center", inline: "center" });
+      reveal(target);
       rect = target.getBoundingClientRect();
     }
     if (rect.width === 0 || rect.height === 0) throw new Error(`${describeElement(el)} no se ve (mide 0×0).`);
@@ -898,9 +999,15 @@ declare global {
     const approach = isTouch() ? ["pointerdown"] : ["pointerover", "pointerenter", "pointermove", "pointerdown"];
     if (isTouch()) sendTouch(target, "touchstart", x, y);
     for (const type of approach) mouse(target, type, x, y);
-    if (typeof (target as HTMLElement).focus === "function") (target as HTMLElement).focus({ preventScroll: true });
+    if (typeof (target as HTMLElement).focus === "function") agentFocus(target);
     if (isTouch()) sendTouch(target, "touchend", x, y);
     mouse(target, "pointerup", x, y);
+    // Un submit con el form inválido no se aprieta: el navegador enfocaría el primer campo
+    // inválido (robándole el foco a la persona) y no enviaría nada. Se le dice al agente.
+    const invalid = invalidForm(target);
+    if (invalid.formInvalid) {
+      return { clicked: describeElement(el), submitted: false, ...invalid };
+    }
     // `click()` y no un MouseEvent a mano: dispara lo que hace el navegador con un click de
     // verdad (seguir el link, marcar el checkbox, enviar el form).
     if (typeof (target as HTMLElement).click === "function") (target as HTMLElement).click();
@@ -949,7 +1056,7 @@ declare global {
   async function type(el: Element, text: string, clear: boolean, submit: boolean): Promise<unknown> {
     if ((el as HTMLInputElement).disabled) throw new Error(`${describeElement(el)} está deshabilitado.`);
     await cursor.toElement(el, `type "${clipLabel(text)}"`);
-    (el as HTMLElement).focus?.({ preventScroll: false });
+    agentFocus(el);
     if (el.tagName === "INPUT" || el.tagName === "TEXTAREA") {
       const field = el as HTMLInputElement | HTMLTextAreaElement;
       if (["checkbox", "radio", "button", "submit", "file"].includes((field as HTMLInputElement).type)) {
@@ -960,13 +1067,14 @@ declare global {
       inputEvent(field, text);
       field.dispatchEvent(new Event("change", { bubbles: true }));
     } else if ((el as HTMLElement).isContentEditable) {
-      if (clear) {
-        const range = document.createRange();
-        range.selectNodeContents(el);
-        const selection = window.getSelection();
-        selection?.removeAllRanges();
-        selection?.addRange(range);
-      }
+      // Sin foco de verdad la selección hay que ponerla a mano: todo el contenido para
+      // reemplazarlo, o el final para agregar.
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      if (!clear) range.collapse(false);
+      const selection = window.getSelection();
+      selection?.removeAllRanges();
+      selection?.addRange(range);
       if (!document.execCommand("insertText", false, text)) {
         el.textContent = clear ? text : `${el.textContent ?? ""}${text}`;
         inputEvent(el, text);
@@ -991,10 +1099,10 @@ declare global {
 
   async function press(key: string, targetEl?: Element): Promise<unknown> {
     const combo = parseKeyCombo(key);
-    const el = targetEl ?? document.activeElement ?? document.body;
+    const el = targetEl ?? focusedElement();
     if (el instanceof Element && el !== document.body) await cursor.toElement(el, `key ${key}`);
     else cursor.say(`key ${key}`);
-    if (targetEl) (targetEl as HTMLElement).focus?.({ preventScroll: false });
+    if (targetEl) agentFocus(targetEl);
     const code = /^[a-z]$/i.test(combo.key) ? `Key${combo.key.toUpperCase()}`
       : /^\d$/.test(combo.key) ? `Digit${combo.key}` : combo.key === " " ? "Space" : combo.key;
     const init: KeyboardEventInit = {
@@ -1012,6 +1120,11 @@ declare global {
           (el as HTMLElement).click();
         } else if (el.tagName === "INPUT") {
           const form = (el as HTMLInputElement).form;
+          // Inválido, el navegador enfocaría el campo malo en vez de enviar (ver `click`).
+          if (form && !form.noValidate && !form.checkValidity()) {
+            el.dispatchEvent(new KeyboardEvent("keyup", init));
+            return { pressed: key, on: describeElement(el), submitted: false, ...invalidForm(form.querySelector("button:not([type]),button[type=submit],input[type=submit]") ?? el) };
+          }
           if (form) {
             const submitter = form.querySelector<HTMLElement>("button:not([type]),button[type=submit],input[type=submit]");
             if (submitter) submitter.click();
@@ -1026,12 +1139,12 @@ declare global {
         const list = focusables();
         const index = list.indexOf(el as HTMLElement);
         const next = list[(index + (combo.shiftKey ? -1 : 1) + list.length) % list.length];
-        next?.focus();
+        if (next) agentFocus(next);
       }
     }
     el.dispatchEvent(new KeyboardEvent("keyup", init));
     await settle(1000);
-    const focused = document.activeElement;
+    const focused = focusedElement();
     return {
       pressed: key,
       on: describeElement(el),
@@ -1141,7 +1254,7 @@ declare global {
       const el = resolve(command.target);
       await cursor.toElement(el, "scroll");
       if (command.dy) el.scrollBy(0, command.dy);
-      else el.scrollIntoView({ block: "center" });
+      else reveal(el);
     } else if (command.to === "top") {
       window.scrollTo(0, 0);
     } else if (command.to === "bottom") {
@@ -1341,10 +1454,10 @@ declare global {
       document.cookie = `${command.name}=${command.value}; path=${command.path ?? "/"}${maxAge}; samesite=lax`;
       return { set: documentCookies().some((c) => c.name === command.name) };
     }
-    // La borra el proxy, que es donde se guardan, en todos sus paths y aunque sea HttpOnly
-    // (desde acá no se podría).
+    // La borra quien las guarda, en todos sus paths y aunque sea HttpOnly (desde acá no se
+    // podría): el proxy, o el motor, al que se lo pide la app (`pages_delete_cookie`).
     let viaProxy = false;
-    if (nativeFetch) {
+    if (nativeFetch && !host!.native) {
       try {
         const response = await nativeFetch(`/__controlcode__/cookies/clear?name=${encodeURIComponent(command.name)}`, {
           credentials: "same-origin", cache: "no-store", headers: { [OWN_HEADER]: "1" },
@@ -1539,18 +1652,50 @@ declare global {
     flush();
   }
 
-  window.addEventListener("message", (e: MessageEvent<AppMessage>) => {
-    if (e.source !== window.parent || e.data?.source !== "controlcode") return;
-    parentOrigin = e.origin;
-    const message = e.data;
+  /** Con el tamaño de otra pantalla, la barra de scroll no ocupa lugar (en un teléfono flota).
+   *  Además la del sistema no se achica con la página: a un quinto del tamaño se comería un
+   *  tercio del ancho. Con una hoja construida, que el CSP del sitio no puede frenar. */
+  let noScrollbars: CSSStyleSheet | null = null;
+  function hideScrollbars(on: boolean): void {
+    if (on === (noScrollbars !== null)) return;
+    try {
+      if (noScrollbars) {
+        const gone = noScrollbars;
+        document.adoptedStyleSheets = document.adoptedStyleSheets.filter((s) => s !== gone);
+        noScrollbars = null;
+      } else {
+        const sheet = new CSSStyleSheet();
+        sheet.replaceSync("*::-webkit-scrollbar { display: none !important; }");
+        document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+        noScrollbars = sheet;
+      }
+    } catch {
+      /* un motor sin hojas construidas: queda la barra */
+    }
+  }
+
+  host.listen((message) => {
     // Mientras nadie mira la tab, el puntero no se anima: serían 300 ms por acción
     // dibujando algo que no se ve.
     if (message.type === "view:shown" || message.type === "view:hidden") {
       cursor.setWatched(message.type === "view:shown");
+      pauseStoragePoll(message.type === "view:hidden");
+      return;
+    }
+    if (message.type === "screen:on" || message.type === "screen:off") {
+      hideScrollbars(message.type === "screen:on");
       return;
     }
     if (message.type === "net:on" || message.type === "net:off") {
-      recordingNet = message.type === "net:on";
+      const on = message.type === "net:on";
+      const already = on && recordingNet;
+      if (on !== recordingNet) reported.clear();
+      recordingNet = on;
+      if (on && host.native) reportPast(already);
+      return;
+    }
+    if (message.type === "mocks") {
+      mocks = message.mocks;
       return;
     }
     if (message.type === "connect" || message.type === "hello") flush();
@@ -1583,5 +1728,5 @@ declare global {
     if (routed && !routed.forwarded) form.action = routed.url;
   }, true);
 
-  post({ type: "page:ready", payload: { doc, url: location.href } }, true);
+  post({ type: "page:ready", payload: { doc, url: location.href, at: Math.floor(performance.timeOrigin) } }, true);
 })();

@@ -1,11 +1,15 @@
 import "@/i18n/index";
 import "@fontsource-variable/jetbrains-mono";
 import ReactDOM from "react-dom/client";
-import { ThemeProvider } from "neogestify-ui-components";
+import { ThemeProvider, ToastProvider } from "neogestify-ui-components";
 import App from "@/app/App";
 import { loadAgentRegistry } from "@/features/agents/registry";
+import { initNativePages } from "@/features/browser/native/ipc";
 import { useTerminalPrefsStore } from "@/features/terminal/prefsStore";
 import { renderingInfo } from "@/shared/ipc/settings";
+import { installWheelScrollX } from "@/shared/wheelScrollX";
+import { installRootScrollPin } from "@/shared/pinRootScroll";
+import { followSystemAccent } from "@/app/systemAccent";
 
 // El menú de click derecho del webview (Atrás, Recargar, Inspeccionar…) es del navegador,
 // no de la app: recargar tira las terminales vivas. Se deja solo donde se escribe texto,
@@ -19,6 +23,14 @@ document.addEventListener("contextmenu", (e) => {
   if (editable && !el?.closest(".xterm")) return;
   e.preventDefault();
 });
+
+// La barra de tabs desborda al costado: la rueda la corre en horizontal, sin Shift.
+installWheelScrollX();
+
+// La raíz no se desplaza nunca, ni por un input enfocado al nacer la ventana.
+installRootScrollPin();
+
+followSystemAccent();
 
 // El tema inicial (default "dark") ya lo resolvió y persistió el script inline de
 // index.html, que corre antes del primer pintado — repetirlo aquí llegaría tarde.
@@ -42,10 +54,17 @@ const rendering = renderingInfo()
   .then((info) => useTerminalPrefsStore.getState().setCompositing(info.activeNow))
   .catch(() => {});
 
-Promise.all([loadAgentRegistry(), terminalFont, rendering]).then(() => {
+// Si el navegador usa páginas nativas o el proxy se decide una vez, antes de mostrar ninguna.
+const nativePages = initNativePages().catch(console.error);
+
+Promise.all([loadAgentRegistry(), terminalFont, rendering, nativePages]).then(() => {
   ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
     <ThemeProvider>
-      <App />
+      {/* Los avisos efímeros de la app ("se creó", "se exportó"). Abajo al centro: la
+          esquina de abajo a la derecha es de los pedidos de permiso (`ApprovalToast`). */}
+      <ToastProvider position="bottom-center" limit={4}>
+        <App />
+      </ToastProvider>
     </ThemeProvider>
   );
 });

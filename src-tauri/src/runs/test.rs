@@ -616,7 +616,7 @@ fn un_pedido_espera_hasta_que_alguien_contesta() {
         std::thread::yield_now();
     };
     assert_eq!(visto[0].tool_name, "Edit");
-    assert_eq!(visto[0].task_id, "t1");
+    assert_eq!(visto[0].task_id.as_deref(), Some("t1"));
 
     assert!(broker::decide(id, true, None));
     let verdict = esperando.join().unwrap();
@@ -1309,7 +1309,7 @@ use super::quota::{self, Quota, QuotaWindow};
 const EVENTO_DE_CUPO: &str = r#"{"type": "rate_limit_event", "rate_limit_info": {"status": "allowed", "resetsAt": 1789429800, "rateLimitType": "five_hour", "overageStatus": "rejected", "overageDisabledReason": "org_level_disabled", "isUsingOverage": false, "unifiedWindows": {"five_hour": {"utilization": 0.09, "resetsAt": 1789429800}, "seven_day": {"utilization": 0.07, "resetsAt": 1789920000}}}, "uuid": "b8a7965b-d84f-4b26-bc55-7c7a05b05ca6", "session_id": "1b4bad67-d1ea-4dcb-b772-c7f3eac7f672"}"#;
 
 fn ventana(utilization: f64, resets_at: i64) -> Option<QuotaWindow> {
-    Some(QuotaWindow { utilization, resets_at: Some(resets_at) })
+    Some(QuotaWindow { utilization, resets_at: Some(resets_at), window_mins: None })
 }
 
 #[test]
@@ -1390,6 +1390,25 @@ fn sin_verbose_igual_salen_los_modelos() {
     assert_eq!(modelos.len(), 2);
     assert_eq!(modelos[1].provider, "zai");
     assert_eq!(modelos[1].toolcall, None, "sin metadatos no se inventa la capacidad");
+}
+
+/// Recorte de `opencode api get /api/model` de la 2.6.7.
+#[test]
+fn opencode_2_cruza_la_lista_con_los_datos_de_su_api() {
+    let api = r#"{"location":{"directory":"/h"},"data":[
+{"id":"claude-haiku-5-5","providerID":"anthropic","name":"Claude Haiku 5.5","capabilities":{"tools":true},
+ "cost":[{"tier":{"type":"context","size":100000},"input":0.5,"output":2.5},{"input":0.1,"output":0.5}],"limit":{"context":432000}},
+{"id":"deepseek-r1:8b","providerID":"ollama","name":"deepseek-r1:8b","capabilities":{"tools":false},"cost":[],"limit":{"context":0}}]}"#;
+    let list = "anthropic/claude-haiku-5-5\nollama/deepseek-r1:8b\nzai/glm-5\n";
+    let modelos = roster::parse_opencode_2_models(list, api);
+    assert_eq!(modelos.len(), 3);
+    assert_eq!(modelos[0].name.as_deref(), Some("Claude Haiku 5.5"));
+    assert_eq!((modelos[0].cost_in, modelos[0].cost_out), (Some(0.1), Some(0.5)), "el precio sin tramo");
+    assert_eq!((modelos[0].context, modelos[0].toolcall), (Some(432_000), Some(true)));
+    assert_eq!((modelos[1].cost_in, modelos[1].context, modelos[1].toolcall), (None, None, Some(false)));
+    assert_eq!(modelos[2].toolcall, None, "la API no lo trajo");
+
+    assert_eq!(roster::parse_opencode_2_models(list, "").len(), 3, "sin la API quedan los ids");
 }
 
 #[test]
@@ -2128,6 +2147,20 @@ mod otras_tuis {
         assert_eq!(fin.tokens_out, Some(88 + 3));
     }
 
+    /// Líneas recortadas de una corrida real de la 2.6.7: las tools MCP van adentro de
+    /// `execute`, y la tarjeta tiene que decir cuál fue.
+    #[test]
+    fn opencode_2_dice_que_tool_uso_adentro_de_execute() {
+        let agent = adapter_for("opencode").unwrap();
+        let eventos = run(
+            agent.as_ref(),
+            r#"{"type":"tool_use","sessionID":"ses_1","part":{"type":"tool","id":"toolu_1","tool":"execute","state":{"status":"completed","input":{"code":"return 1"},"output":"ok","metadata":{"metadata":{"toolCalls":[{"tool":"controlcode.browser_tabs","status":"completed"},{"tool":"controlcode.browser_tabs","status":"completed"}]}}}}}
+{"type":"error","sessionID":"ses_1","error":{"type":"provider.no-route","message":"Model unavailable: x/y"}}"#,
+        );
+        assert!(eventos.iter().any(|e| matches!(e, AgentEvent::Tool { label, .. } if label == "execute(controlcode.browser_tabs)")));
+        assert_eq!(agent.finish(None, 1).error.as_deref(), Some("Model unavailable: x/y"));
+    }
+
     #[test]
     fn opencode_un_error_de_la_api_es_el_motivo() {
         let agent = adapter_for("opencode").unwrap();
@@ -2226,4 +2259,168 @@ mod otras_tuis {
         let fin = agent.finish(None, 0);
         assert_eq!(fin.result.as_deref(), Some("No hay nada."));
     }
+}
+
+/// Una tab en modo HTML pregunta como una tarea, pero con su carpeta: no tiene fila en
+/// `tasks` de donde sacarla. Las reglas de esa carpeta la cubren, "recordar" en otro pedido
+/// de la misma carpeta la libera, y parar el turno suelta lo que esperaba.
+#[test]
+fn una_tab_en_modo_html_pide_permiso_con_su_carpeta() {
+    let _serial = con_broker_limpio();
+    let db = db_compartida();
+    {
+        let conn = db.lock().unwrap();
+        store::upsert_rule(&conn, "/tmp/tab", "Bash(cargo test)", true).unwrap();
+    }
+
+    // Lo que una regla cubre ni llega a la cola, y no deja registro de flota.
+    let v = broker::resolve_for_tab(&db, "tab-1", "/tmp/tab", "Bash", serde_json::json!({"command": "cargo test"}), None, Duration::from_secs(5));
+    assert!(v.allow);
+    assert_eq!(v.by, broker::DecidedBy::Rule);
+    let registros: i64 = db.lock().unwrap().query_row("SELECT COUNT(*) FROM task_approvals", [], |r| r.get(0)).unwrap();
+    assert_eq!(registros, 0);
+
+    // Lo que no, espera con su tab, su carpeta y la herramienta que lo pidió.
+    let db2 = db.clone();
+    let h = std::thread::spawn(move || {
+        broker::resolve_for_tab(&db2, "tab-1", "/tmp/tab", "Bash", serde_json::json!({"command": "npm i"}), Some("toolu_9".into()), Duration::from_secs(5))
+    });
+    let p = loop {
+        if let Some(p) = broker::pending().into_iter().next() {
+            break p;
+        }
+        std::thread::yield_now();
+    };
+    assert_eq!(p.task_id, None);
+    assert_eq!(p.tab_id.as_deref(), Some("tab-1"));
+    assert_eq!(p.cwd.as_deref(), Some("/tmp/tab"));
+    assert_eq!(p.tool_use_id.as_deref(), Some("toolu_9"));
+    assert_eq!(broker::cwd_of(&db.lock().unwrap(), &p).as_deref(), Some("/tmp/tab"));
+
+    // Una regla nueva en esa carpeta lo resuelve sin que nadie lo conteste a mano.
+    {
+        let conn = db.lock().unwrap();
+        store::upsert_rule(&conn, "/tmp/tab", "Bash(npm i)", true).unwrap();
+    }
+    assert_eq!(broker::release_matching(&db, "/tmp/tab"), 1);
+    assert!(h.join().unwrap().allow);
+
+    // Parar el turno suelta lo que esperaba.
+    let db3 = db.clone();
+    let h = std::thread::spawn(move || {
+        broker::resolve_for_tab(&db3, "tab-2", "/tmp/tab", "Write", serde_json::json!({"file_path": "/tmp/tab/x"}), None, Duration::from_secs(5))
+    });
+    while broker::pending().is_empty() {
+        std::thread::yield_now();
+    }
+    assert_eq!(broker::drop_tab("tab-1"), 0, "solo suelta los de esa tab");
+    assert_eq!(broker::drop_tab("tab-2"), 1);
+    assert_eq!(h.join().unwrap().by, broker::DecidedBy::Cancelled);
+}
+
+/// `AskUserQuestion` no es un permiso sino una pregunta: ninguna regla la contesta (ni una
+/// escrita a mano para la herramienta entera), y lo que vuelve es el input con las
+/// respuestas de la persona adentro, que es como la herramienta las recibe.
+#[test]
+fn una_pregunta_del_agente_se_contesta_con_las_respuestas_en_el_input() {
+    let _serial = con_broker_limpio();
+    let db = db_compartida();
+    {
+        let conn = db.lock().unwrap();
+        store::upsert_rule(&conn, "/tmp/q", "AskUserQuestion", true).unwrap();
+    }
+    let input = serde_json::json!({"questions": [{"question": "¿Color?", "options": [{"label": "Rojo"}, {"label": "Azul"}]}]});
+    let db2 = db.clone();
+    let asked = input.clone();
+    let h = std::thread::spawn(move || {
+        broker::resolve_for_tab(&db2, "tab-q", "/tmp/q", "AskUserQuestion", asked, Some("toolu_q".into()), Duration::from_secs(5))
+    });
+    let p = loop {
+        if let Some(p) = broker::pending().into_iter().next() {
+            break p;
+        }
+        std::thread::yield_now();
+    };
+    assert_eq!(p.suggested_rule, None, "una pregunta no se recuerda");
+    // Guardar una regla no la libera: lo que falta es la respuesta.
+    assert_eq!(broker::release_matching(&db, "/tmp/q"), 0);
+
+    let answers = std::collections::HashMap::from([("¿Color?".to_string(), "Azul".to_string())]);
+    assert!(broker::decide_with_input(&p.id, super::with_answers(&p.input, answers)));
+    let verdict = h.join().unwrap();
+    assert!(verdict.allow);
+    let updated = verdict.updated_input.expect("con las respuestas");
+    assert_eq!(updated["answers"]["¿Color?"], "Azul");
+    assert_eq!(updated["questions"], input["questions"]);
+}
+
+/// La respuesta real de `account/rateLimits/read` (Codex 0.159, cuenta Plus).
+#[test]
+fn el_cupo_de_codex_se_lee_como_el_de_claude() {
+    use super::quota::parse_codex_rate_limits;
+    let real = serde_json::json!({
+        "ordinaryUsageAllowed": true,
+        "rateLimits": {
+            "limitId": "codex",
+            "primary": { "usedPercent": 0, "windowDurationMins": 300, "resetsAt": 1790962038 },
+            "secondary": { "usedPercent": 49, "windowDurationMins": 10080, "resetsAt": 1791400111 },
+            "credits": { "hasCredits": false, "unlimited": false, "balance": "0" },
+            "rateLimitReachedType": null
+        }
+    });
+    let quota = parse_codex_rate_limits(&real).unwrap();
+    let five = quota.five_hour.as_ref().unwrap();
+    let week = quota.seven_day.as_ref().unwrap();
+    assert_eq!((five.utilization, five.resets_at), (0.0, Some(1790962038)));
+    assert_eq!((week.utilization, week.resets_at), (0.49, Some(1791400111)));
+    assert!(!quota.rejected && !quota.overage);
+    assert!(!quota.exhausted_at(1790950000));
+
+    // Las ventanas se reconocen por su duración, no por si vienen como primary o secondary.
+    let mut swapped = real.clone();
+    let (primary, secondary) = (real["rateLimits"]["primary"].clone(), real["rateLimits"]["secondary"].clone());
+    swapped["rateLimits"]["primary"] = secondary;
+    swapped["rateLimits"]["secondary"] = primary;
+    let q = parse_codex_rate_limits(&swapped).unwrap();
+    assert_eq!(q.five_hour.unwrap().utilization, 0.0);
+    assert_eq!(q.seven_day.unwrap().utilization, 0.49);
+
+    // Llena y bloqueada: el ruteo la saltea hasta que se reinicia la ventana llena.
+    let blocked = serde_json::json!({
+        "ordinaryUsageAllowed": false,
+        "rateLimits": {
+            "primary": { "usedPercent": 100, "windowDurationMins": 300, "resetsAt": 1790962038 },
+            "secondary": { "usedPercent": 60, "windowDurationMins": 10080, "resetsAt": 1791400111 },
+            "credits": { "hasCredits": false, "unlimited": false },
+            "rateLimitReachedType": "primary"
+        }
+    });
+    let q = parse_codex_rate_limits(&blocked).unwrap();
+    assert!(q.rejected);
+    assert_eq!(q.rejected_until, Some(1790962038));
+    assert!(q.exhausted_at(1790950000));
+    assert!(!q.exhausted_at(1790962039), "pasado el reinicio vuelve a estar disponible");
+
+    // Con créditos sigue pasado el 100 %: es excedente, no está agotada.
+    let mut with_credits = blocked.clone();
+    with_credits["ordinaryUsageAllowed"] = serde_json::json!(true);
+    with_credits["rateLimits"]["rateLimitReachedType"] = serde_json::Value::Null;
+    with_credits["rateLimits"]["credits"]["hasCredits"] = serde_json::json!(true);
+    assert!(!parse_codex_rate_limits(&with_credits).unwrap().exhausted_at(1790950000));
+
+    // El plan gratis tiene una sola ventana, de un mes: es la larga, y dice cuánto dura.
+    let free = serde_json::json!({
+        "ordinaryUsageAllowed": true,
+        "rateLimits": {
+            "primary": { "usedPercent": 0, "windowDurationMins": 43200, "resetsAt": 1793971832 },
+            "secondary": null,
+            "rateLimitReachedType": null
+        }
+    });
+    let q = parse_codex_rate_limits(&free).unwrap();
+    assert!(q.five_hour.is_none());
+    assert_eq!(q.seven_day.unwrap().window_mins, Some(43200));
+
+    // Con API key no hay ventanas.
+    assert!(parse_codex_rate_limits(&serde_json::json!({ "rateLimits": { "primary": null, "secondary": null } })).is_none());
 }

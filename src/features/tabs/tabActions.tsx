@@ -4,22 +4,26 @@ import { create } from "zustand";
 import { BoxIcon, Button, CloseIcon, CopyIcon, IconReset } from "neogestify-ui-components";
 
 import { SplitDownIcon, SplitRightIcon } from "@/app/icons";
+import { assignPage, ownerItems } from "@/features/browser/OwnerButton";
 import { refreshSessionTitle } from "@/features/sessions/sessionTitle";
 import type { PrelaunchStep } from "@/features/prelaunch/types";
 import { attachSkillsToTab, tabSkillIds } from "@/features/skills/attachSkills";
 import { registerPendingSkillSetup } from "@/features/skills/pendingSkillSetup";
 import { SkillPalette, type SkillScopeTarget } from "@/features/skills/SkillPalette";
 import { useSkillsStore } from "@/features/skills/store";
+import { frontOf } from "@/features/tabs/browserPages";
 import { currentLayout, splitGroup } from "@/features/tabs/layout/layoutStore";
 import { groupOf, isAgentKey, keyId, type SplitSide } from "@/features/tabs/layout/layoutTree";
 import { useTabsStore } from "@/features/tabs/store";
 import { SHELL_AGENT_ID, type AgentInfo, type Tab } from "@/features/tabs/types";
 import { useViewTabsStore } from "@/features/tabs/viewStore";
+import { comparablePath } from "@/features/tabs/viewTabs";
 import { NewAgentDialog } from "@/features/tabs/wizard/NewAgentDialog";
+import type { WizardResult } from "@/features/tabs/wizard/useAgentWizard";
 import { sendWhenReady } from "@/features/terminal/terminalRegistry";
 import i18n from "@/i18n";
 import { AppDialog } from "@/shared/ui/AppDialog";
-import { ContextMenu } from "@/shared/ui/ContextMenu";
+import { ContextMenu, type ContextMenuItem } from "@/shared/ui/ContextMenu";
 
 /**
  * Lo que se puede hacer con una tab desde cualquier tira —la de la barra de título o la de
@@ -37,6 +41,8 @@ interface TabActionsState {
    *  con sus skills y comandos previos) o trabajar un issue (el agente nuevo recibe
    *  `prompt` apenas arranca). */
   wizardFor: WizardFor | null;
+  /** "Agregar carpeta": el asistente empieza por elegir la carpeta. */
+  addFolderOpen: boolean;
 }
 
 const useTabActions = create<TabActionsState>(() => ({
@@ -45,6 +51,7 @@ const useTabActions = create<TabActionsState>(() => ({
   skillTarget: null,
   wizardOpen: false,
   wizardFor: null,
+  addFolderOpen: false,
 }));
 
 interface WizardFor {
@@ -60,6 +67,22 @@ export const openNewAgentWith = (wizardFor: WizardFor) => useTabActions.setState
 
 export const openTabMenu = (key: string, x: number, y: number) => useTabActions.setState({ menu: { key, x, y } });
 export const openNewAgentWizard = () => useTabActions.setState({ wizardOpen: true });
+/** Sumar una carpeta al workspace: el asistente en un modal, empezando por elegirla. */
+export const openAddFolderWizard = () => useTabActions.setState({ addFolderOpen: true });
+
+/**
+ * Abre lo que se eligió en el asistente: la tab, con sus skills montadas antes de que el
+ * agente arranque (varias TUIs solo escanean su carpeta al boot; Terminal.tsx espera esta
+ * promesa antes de invocar pty_create), y el `prompt` si lo había. El modal del "+" e Inicio
+ * terminan los dos acá.
+ */
+export function launchAgent({ cwd, agent, skillIds, accountId, prelaunch }: WizardResult, prompt?: string): string {
+  const { workspaceId, addTab } = useTabsStore.getState();
+  const tabId = addTab({ cwd, agent, accountId, prelaunch });
+  registerPendingSkillSetup(tabId, attachSkillsToTab(tabId, workspaceId, skillIds));
+  if (prompt) sendWhenReady(tabId, prompt);
+  return tabId;
+}
 
 export async function requestCloseItem(key: string): Promise<void> {
   if (isAgentKey(key)) {
@@ -74,10 +97,10 @@ export async function requestCloseItem(key: string): Promise<void> {
     closeTab(keyId(key));
     return;
   }
-  const { views, closeView } = useViewTabsStore.getState();
+  const { views, closeSlot } = useViewTabsStore.getState();
   const view = views.find((v) => v.id === keyId(key));
   if (view?.kind === "file" && view.dirty) useTabActions.setState({ closingDirty: view.id });
-  else closeView(keyId(key));
+  else closeSlot(keyId(key));
 }
 
 /**
@@ -114,7 +137,7 @@ export function splitWithItem(key: string, side: SplitSide): void {
 export function TabDialogs() {
   const { t } = useTranslation();
   const navigate = useNavigate();
-  const { menu, closingDirty, skillTarget, wizardOpen, wizardFor } = useTabActions();
+  const { menu, closingDirty, skillTarget, wizardOpen, wizardFor, addFolderOpen } = useTabActions();
   const tabs = useTabsStore((s) => s.tabs);
   const activeTab = useTabsStore((s) => s.tabs.find((tab) => tab.id === s.activeTabId));
   const workspaceId = useTabsStore((s) => s.workspaceId);
@@ -124,12 +147,18 @@ export function TabDialogs() {
 
   const menuItems = () => {
     if (!menu) return [];
-    const split = [
+    const split: ContextMenuItem[] = [
       { key: "splitRight", label: t("tabs.split.right"), icon: <SplitRightIcon className="w-4 h-4" />, onSelect: () => splitWithItem(menu.key, "right") },
       { key: "splitDown", label: t("tabs.split.down"), icon: <SplitDownIcon className="w-4 h-4" />, onSelect: () => splitWithItem(menu.key, "down") },
     ];
     if (!isAgentKey(menu.key)) {
-      return [...split, { key: "close", label: t("btn.close"), icon: <CloseIcon className="w-4 h-4" />, danger: true, onSelect: () => requestCloseItem(menu.key) }];
+      const front = frontOf(views, keyId(menu.key));
+      if (front?.kind === "browser") {
+        const agents = tabs.filter((tab) => tab.agentId !== SHELL_AGENT_ID && comparablePath(tab.cwd) === comparablePath(front.cwd));
+        split.unshift(...ownerItems(agents, front.owner?.id ?? null,
+          { free: t("browser.owner.release"), agent: (a) => t("browser.owner.give", { agent: a }) }, (agent) => assignPage(front, agent)));
+      }
+      return [...split.map((item) => (item.key === "splitRight" && split.length > 2 ? { ...item, separator: true } : item)), { key: "close", label: t("btn.close"), icon: <CloseIcon className="w-4 h-4" />, danger: true, onSelect: () => requestCloseItem(menu.key) }];
     }
     const tab = tabs.find((x) => x.id === keyId(menu.key));
     if (!tab) return [];
@@ -163,8 +192,8 @@ export function TabDialogs() {
         icon: <CopyIcon className="w-4 h-4" />,
         onSelect: () => { duplicateWithOtherAgent(tab).catch(console.error); },
       }]),
-      { ...split[0], separator: true },
-      split[1],
+      { ...split[0]!, separator: true },
+      split[1]!,
       { key: "close", label: t("tabs.close"), icon: <CloseIcon className="w-4 h-4" />, danger: true, separator: true, onSelect: () => requestCloseItem(menu.key) },
     ];
   };
@@ -203,24 +232,16 @@ export function TabDialogs() {
       {skillTarget && <SkillPalette target={skillTarget} onClose={() => close({ skillTarget: null })} />}
 
       <NewAgentDialog
-        isOpen={(wizardOpen && activeTab !== undefined) || wizardFor !== null}
-        cwd={wizardFor?.cwd ?? activeTab?.cwd ?? ""}
-        title={wizardFor?.title}
+        isOpen={addFolderOpen || (wizardOpen && activeTab !== undefined) || wizardFor !== null}
+        // "Agregar carpeta" no trae carpeta: el asistente empieza por elegirla.
+        cwd={addFolderOpen ? undefined : wizardFor?.cwd ?? activeTab?.cwd ?? ""}
+        title={addFolderOpen ? t("folders.add") : wizardFor?.title}
         initialSkillIds={wizardFor?.skillIds}
         initialPrelaunch={wizardFor?.prelaunch}
-        onClose={() => close({ wizardOpen: false, wizardFor: null })}
-        onConfirm={({ agent, skillIds, accountId, prelaunch }) => {
-          const cwd = wizardFor?.cwd ?? activeTab?.cwd;
-          const prompt = wizardFor?.prompt;
-          if (!cwd) return;
-          const tabId = useTabsStore.getState().addTab({ cwd, agent, accountId, prelaunch });
+        onClose={() => close({ wizardOpen: false, wizardFor: null, addFolderOpen: false })}
+        onConfirm={(result) => {
+          launchAgent(result, wizardFor?.prompt);
           navigate("/workspace");
-
-          // Los symlinks de las skills elegidas tienen que existir en el cwd ANTES de que
-          // el agente arranque (varias TUIs solo escanean su carpeta al boot) —
-          // Terminal.tsx espera esta promesa antes de invocar pty_create.
-          registerPendingSkillSetup(tabId, attachSkillsToTab(tabId, workspaceId, skillIds));
-          if (prompt) sendWhenReady(tabId, prompt);
         }}
       />
     </>

@@ -5,9 +5,9 @@ import { Button, TrashIcon } from "neogestify-ui-components";
 import { RefreshIcon } from "@/app/icons";
 
 import { formatBytes, mergeCookies, type CookieRow } from "../debugLog";
-import { previewCookies, previewForgetSite } from "../ipc";
 import type { PageChannel } from "../pageChannel";
 import type { StorageArea } from "../protocol";
+import type { Site } from "../site";
 import { Empty, IconAction, PanelToolbar, TextAction } from "./parts";
 
 interface StorageItem {
@@ -32,7 +32,7 @@ function Section({ title, count, actions, children }: {
 }) {
   return (
     <section className="border-b border-gray-200 dark:border-white/7">
-      <header className="flex items-center gap-2 h-8 px-3 sticky top-0 z-[1] bg-gray-50 dark:bg-[#10141b]">
+      <header className="flex items-center gap-2 h-8 px-3 sticky top-0 z-[1] bg-gray-50 dark:bg-surface-sunken">
         <h3 className="text-[11px] font-semibold text-gray-700 dark:text-gray-300">{title}</h3>
         {count !== undefined && <span className="text-[10.5px] tabular-nums text-gray-400 dark:text-white/30">{count}</span>}
         <div className="flex-1" />
@@ -62,9 +62,9 @@ function Flag({ children, tone }: { children: React.ReactNode; tone?: "warn" | "
  * `src-tauri/src/preview/site.rs`): por eso está "Olvidar este sitio", que borra también
  * lo guardado para el próximo arranque.
  */
-export function StorageView({ channel, proxyOrigin, docId }: {
+export function StorageView({ channel, site, docId }: {
   channel: PageChannel;
-  proxyOrigin: string | null;
+  site: Site | null;
   /** Cambia al cargar otra página: es la señal para volver a leer. */
   docId: string | null;
 }) {
@@ -79,25 +79,18 @@ export function StorageView({ channel, proxyOrigin, docId }: {
         channel.run({ op: "storage", action: "list" }) as Promise<StorageReport>,
         channel.run({ op: "cookies", action: "list" }) as Promise<{ cookies: { name: string; value: string }[] }>,
       ]);
-      const server = proxyOrigin ? await previewCookies(proxyOrigin).catch(() => null) : null;
+      const server = await site?.cookies().catch(() => null) ?? null;
       setReport(storage);
       setCookies(mergeCookies(page.cookies, server));
       setError(null);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }
-  }, [channel, proxyOrigin]);
+  }, [channel, site]);
 
   useEffect(() => {
     void refresh();
   }, [refresh, docId]);
-
-  const forget = async () => {
-    if (!proxyOrigin) return;
-    await previewForgetSite(proxyOrigin);
-    await channel.run({ op: "storage", action: "clear", area: "local" });
-    await channel.run({ op: "storage", action: "clear", area: "session" });
-  };
 
   const act = async (fn: () => Promise<unknown>) => {
     try {
@@ -116,9 +109,9 @@ export function StorageView({ channel, proxyOrigin, docId }: {
           {t("browser.debug.storage.hint")}
         </span>
         <div className="flex-1" />
-        {proxyOrigin && (
+        {site && (
           <span className="shrink-0" title={t("browser.debug.storage.forgetHint")}>
-            <TextAction danger onClick={() => void act(forget)}>{t("browser.debug.storage.forget")}</TextAction>
+            <TextAction danger onClick={() => void act(site.forget)}>{t("browser.debug.storage.forget")}</TextAction>
           </span>
         )}
         <IconAction label={t("browser.debug.refresh")} onClick={() => void refresh()}>
@@ -146,7 +139,7 @@ export function StorageView({ channel, proxyOrigin, docId }: {
                   {c.sent
                     ? <Flag tone="ok">{t("browser.debug.storage.sent")}</Flag>
                     : <Flag tone="warn">{t("browser.debug.storage.notSent")}</Flag>}
-                  <Button variant="icon" onClick={() => void act(() => channel.run({ op: "cookies", action: "delete", name: c.name, path: c.path ?? undefined }))}
+                  <Button variant="icon" onClick={() => void act(() => site?.deleteCookie(c.name, c.path ?? undefined) ?? Promise.resolve())}
                     aria-label={t("btn.delete")}
                     className="cc-t opacity-0 group-hover:opacity-100 focus:opacity-100 flex items-center justify-center w-5 h-5 p-0 rounded
                       text-gray-400 hover:text-red-500 hover:bg-gray-200 dark:hover:bg-white/10">
@@ -239,9 +232,9 @@ function StorageSection({ area, items, onRemove, onClear, onAdd }: {
           }}
         >
           <input value={key} onChange={(e) => setKey(e.target.value)} placeholder={t("browser.debug.storage.key")} spellCheck={false}
-            className="w-[30%] h-6 px-2 rounded-md outline-none font-mono text-[11px] bg-white dark:bg-white/5 border border-gray-200 dark:border-white/10 focus:border-blue-500 text-gray-900 dark:text-gray-100 placeholder:text-gray-400 dark:placeholder:text-white/25" />
+            className="w-[30%] h-6 px-2 rounded-md outline-none font-mono text-[11px] bg-white dark:bg-white/5 border border-gray-200 dark:border-white/10 focus:border-accent-500 text-gray-900 dark:text-gray-100 placeholder:text-gray-400 dark:placeholder:text-white/25" />
           <input value={value} onChange={(e) => setValue(e.target.value)} placeholder={t("browser.debug.storage.value")} spellCheck={false}
-            className="flex-1 min-w-0 h-6 px-2 rounded-md outline-none font-mono text-[11px] bg-white dark:bg-white/5 border border-gray-200 dark:border-white/10 focus:border-blue-500 text-gray-900 dark:text-gray-100 placeholder:text-gray-400 dark:placeholder:text-white/25" />
+            className="flex-1 min-w-0 h-6 px-2 rounded-md outline-none font-mono text-[11px] bg-white dark:bg-white/5 border border-gray-200 dark:border-white/10 focus:border-accent-500 text-gray-900 dark:text-gray-100 placeholder:text-gray-400 dark:placeholder:text-white/25" />
           <Button variant="custom" type="submit" disabled={!key.trim()}
             className="cc-t inline-block shrink-0 h-6 px-2 rounded-md text-[11px] font-medium text-gray-600 dark:text-white/55
               hover:bg-gray-200 dark:hover:bg-white/10 disabled:opacity-40 disabled:hover:bg-transparent">

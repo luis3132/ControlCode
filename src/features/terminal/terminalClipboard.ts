@@ -1,9 +1,9 @@
 import type { Terminal } from "@xterm/xterm";
 import { readText, writeText } from "@tauri-apps/plugin-clipboard-manager";
 
-import type { TerminalClipboard } from "./terminalKeys";
+import { IS_MAC } from "@/shared/platform";
 
-export const IS_MAC = typeof navigator !== "undefined" && /Mac/i.test(navigator.platform);
+import type { TerminalClipboard } from "./terminalKeys";
 
 /**
  * El portapapeles de una terminal: copiar lo seleccionado y pegar con `term.paste`.

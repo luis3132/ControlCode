@@ -89,13 +89,21 @@ pub(super) fn row_to_account(
     let spec = spec_for(&agent_id)?;
     let path = PathBuf::from(&dir);
     let (logged_in, label) = read_identity(&path, spec);
+    let mut login_command = spec.login_command.to_string();
+    if agent_id == "opencode" {
+        // Sin esto, la 2 guarda el login en la cuenta principal.
+        for arg in crate::agents::opencode_launch_args() {
+            login_command.push(' ');
+            login_command.push_str(&arg);
+        }
+    }
     Some(AgentAccount {
         id,
         agent_id,
         name,
         dir,
         env_var: spec.env_var.to_string(),
-        login_command: spec.login_command.to_string(),
+        login_command,
         logged_in,
         label,
         created_at,

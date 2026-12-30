@@ -80,7 +80,7 @@ pub fn capture(controller: &webview2_com::Microsoft::Web::WebView2::Win32::ICore
 }
 
 #[cfg(windows)]
-fn read_stream(stream: &windows::Win32::System::Com::IStream) -> Result<Vec<u8>, String> {
+pub(crate) fn read_stream(stream: &windows::Win32::System::Com::IStream) -> Result<Vec<u8>, String> {
     use windows::Win32::System::Com::{STATFLAG_NONAME, STATSTG, STREAM_SEEK_SET};
 
     let mut stat = STATSTG::default();

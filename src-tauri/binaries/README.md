@@ -3,7 +3,10 @@
 Acá se copia el binario de la CLI (`ccode`) antes de empaquetar, para que viaje dentro
 del bundle y el botón "Instalar CLI" de Settings lo encuentre.
 
-Lo llena `beforeBuildCommand` (ver `tauri.conf.json`); el binario no se versiona.
+En macOS viaja también `cc-iphone-mirror`, el helper del espejo de iPhone físicos
+(`helpers/iphone-mirror`, ver `docs/IOS.md`), si la máquina que empaqueta tiene el Xcode 27.
+
+Lo llena `beforeBuildCommand` (ver `tauri.conf.json`); los binarios no se versionan.
 
 Este README sí se versiona a propósito: `bundle.resources` declara **la carpeta**, no un
 glob `ccode*`. Un glob que no matchea nada corta el build script (`glob pattern … didn't

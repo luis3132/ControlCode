@@ -44,6 +44,26 @@ fn opencode_export_keeps_only_the_conversation() {
     assert_eq!(turns[1].text, "Listo, cambié el lexer.");
 }
 
+/// Muestra recortada de `opencode session export` real (v2.6.7).
+#[test]
+fn opencode_2_export_keeps_only_the_conversation() {
+    let turns = parse_opencode_export(
+        br#"{
+  "info": { "id": "ses_1", "title": "Prueba" },
+  "messages": [
+    { "id": "msg_1", "type": "user", "text": "lista las tabs", "files": [] },
+    { "id": "msg_2", "type": "assistant", "agent": "build", "content": [
+        { "type": "text", "text": "Las miro." },
+        { "type": "tool", "name": "execute", "state": { "status": "completed", "content": [{ "type": "text", "text": "nada" }] } } ] },
+    { "id": "msg_3", "type": "assistant", "content": [ { "type": "text", "text": "No hay ninguna." } ] },
+    { "id": "msg_4", "type": "idle", "outcome": "succeeded" }
+  ]
+}"#,
+    );
+    let got: Vec<_> = turns.iter().map(|t| (t.role.as_str(), t.text.as_str())).collect();
+    assert_eq!(got, [("user", "lista las tabs"), ("assistant", "Las miro.\n\nNo hay ninguna.")]);
+}
+
 #[test]
 fn opencode_export_survives_garbage() {
     // Una instalación rota o una versión que cambie el formato devuelve vacío en vez de

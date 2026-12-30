@@ -9,6 +9,7 @@ import i18n from "@/i18n";
 import { saveForClose, type SaveStep } from "@/features/tabs/persistence";
 import { useTabsStore } from "@/features/tabs/store";
 import { ptyKill } from "@/features/terminal/ipc";
+import { IS_MAC } from "@/shared/platform";
 import { closeAndForgetWindow, confirmExitAll } from "@/shared/ipc/window";
 
 /**
@@ -274,7 +275,8 @@ export function installCloseListeners(): () => void {
   const label = getCurrentWindow().label;
   const offs = [
     listen<string>("cc-close-requested", (e) => {
-      if (e.payload === label) closeWindowWithSave("system");
+      // En macOS el botón de cerrar es el del sistema y llega por acá: vale como el propio.
+      if (e.payload === label) closeWindowWithSave(IS_MAC ? "button" : "system");
     }),
     listen<{ id: string }>("cc-save-all", async (e) => {
       const { id } = e.payload;

@@ -10,6 +10,34 @@ import type { Terminal } from "@xterm/xterm";
  */
 const terminals = new Map<string, Terminal>();
 
+/** Las terminales que ya están conectadas a su PTY: antes de eso, lo que se pegue no
+ *  llega a ningún proceso (xterm lo manda por `onData` y todavía no hay a quién). */
+const attached = new Set<string>();
+
+/** Lo que se pegó a una terminal que todavía no podía recibirlo (hibernada, o recién
+ *  montada y conectándose): sale cuando se conecta. */
+const pendingPastes = new Map<string, { text: string; submit: boolean }[]>();
+
+/** Despierta una tab hibernada. Lo instala `TerminalPanel`, que es quien las monta. */
+let waker: ((tabId: string) => boolean) | null = null;
+export function setTerminalWaker(fn: ((tabId: string) => boolean) | null) {
+  waker = fn;
+}
+
+/**
+ * Las tabs en modo HTML no tienen terminal: lo que se les pega va al input de su chat (o,
+ * con `submit`, se manda). Lo instala `features/chat`; cada función devuelve `false` si la
+ * tab no está en modo HTML, y entonces sigue el camino de siempre.
+ */
+export interface ChatSink {
+  paste: (tabId: string, text: string, submit: boolean) => boolean;
+  focus: (tabId: string) => boolean;
+}
+let chatSink: ChatSink | null = null;
+export function setChatSink(sink: ChatSink | null) {
+  chatSink = sink;
+}
+
 /** Mensajes para agentes que todavía no terminaron de arrancar. */
 const queued = new Map<string, string>();
 
@@ -48,6 +76,7 @@ function sendWhenSettled(tabId: string, term: Terminal, text: string): void {
  * espera a que la terminal se quede quieta, que es cuando la persona empezaría a escribir.
  */
 export function sendWhenReady(tabId: string, text: string): void {
+  if (chatSink?.paste(tabId, text, true)) return;
   queued.set(tabId, text);
   const term = terminals.get(tabId);
   if (term) sendWhenSettled(tabId, term, text);
@@ -58,15 +87,35 @@ export function registerTerminal(tabId: string, term: Terminal): () => void {
   const pending = queued.get(tabId);
   if (pending !== undefined) sendWhenSettled(tabId, term, pending);
   return () => {
-    if (terminals.get(tabId) === term) terminals.delete(tabId);
+    if (terminals.get(tabId) === term) {
+      terminals.delete(tabId);
+      attached.delete(tabId);
+    }
   };
+}
+
+/** La terminal de la tab ya está conectada a su PTY: sale lo que se le pegó mientras tanto. */
+export function terminalAttached(tabId: string): void {
+  attached.add(tabId);
+  const pending = pendingPastes.get(tabId);
+  pendingPastes.delete(tabId);
+  pending?.forEach(({ text, submit }) => pasteIntoTab(tabId, text, submit));
 }
 
 /** Pega `text` en la terminal de la tab y, con `submit`, lo manda. `false` si la tab no
  *  tiene una terminal viva. */
 export function pasteIntoTab(tabId: string, text: string, submit: boolean): boolean {
+  if (chatSink?.paste(tabId, text, submit)) return true;
   const term = terminals.get(tabId);
-  if (!term) return false;
+  if (!term || !attached.has(tabId)) {
+    // Hibernada: se despierta y lo pegado sale apenas se reconecta. Montada pero todavía
+    // conectándose: espera lo mismo.
+    if (term || waker?.(tabId)) {
+      pendingPastes.set(tabId, [...(pendingPastes.get(tabId) ?? []), { text, submit }]);
+      return true;
+    }
+    return false;
+  }
   term.paste(text);
   // El Enter va aparte y un momento después: algunas TUIs todavía están procesando el
   // pegado cuando llega, y lo toman como parte de él en vez de como "enviar".
@@ -76,5 +125,6 @@ export function pasteIntoTab(tabId: string, text: string, submit: boolean): bool
 
 /** Le da el foco a la terminal de la tab, para seguir escribiendo en lo que se pegó. */
 export function focusTab(tabId: string): void {
+  if (chatSink?.focus(tabId)) return;
   terminals.get(tabId)?.focus();
 }

@@ -1,6 +1,7 @@
 import type React from "react";
 
 import { useTabsStore } from "@/features/tabs/store";
+import { swallowNextClick } from "@/shared/ui/swallowClick";
 
 import { isNoop, stripSlot, zoneAt, zoneBox } from "./dropTarget";
 import { currentLayout, moveItemTo, splitGroup, useLayoutStore, type DropTarget } from "./layoutStore";
@@ -70,16 +71,6 @@ function applyDrop(key: string, target: DropTarget): void {
   if (isAgentKey(key)) syncAgentOrder();
 }
 
-/** Después de soltar, el navegador igual dispara el click sobre la tab: no es un click. */
-function swallowNextClick(): void {
-  const swallow = (e: MouseEvent) => {
-    e.stopPropagation();
-    e.preventDefault();
-  };
-  window.addEventListener("click", swallow, { capture: true, once: true });
-  setTimeout(() => window.removeEventListener("click", swallow, { capture: true }), 0);
-}
-
 /** Para el `onPointerDown` de una tab. Si el puntero no se mueve, es un click común. */
 export function beginTabDrag(e: React.PointerEvent<HTMLElement>, key: string, label: string): void {
   if (e.button !== 0 || (e.target as HTMLElement).closest("button, input")) return;
@@ -101,7 +92,11 @@ export function beginTabDrag(e: React.PointerEvent<HTMLElement>, key: string, la
     useLayoutStore.setState({ drag: { key, label, x: ev.clientX, y: ev.clientY, target: hitTest(ev.clientX, ev.clientY, key) } });
   };
 
+  // Con el botón apretado, el motor empieza a seleccionar el texto de toda la interfaz.
+  const onSelect = (ev: Event) => ev.preventDefault();
+
   const finish = (drop: PointerEvent | null) => {
+    window.removeEventListener("selectstart", onSelect);
     window.removeEventListener("pointermove", onMove);
     window.removeEventListener("pointerup", onUp);
     window.removeEventListener("pointercancel", onCancel);
@@ -121,6 +116,7 @@ export function beginTabDrag(e: React.PointerEvent<HTMLElement>, key: string, la
     finish(null);
   };
 
+  window.addEventListener("selectstart", onSelect);
   window.addEventListener("pointermove", onMove);
   window.addEventListener("pointerup", onUp);
   window.addEventListener("pointercancel", onCancel);

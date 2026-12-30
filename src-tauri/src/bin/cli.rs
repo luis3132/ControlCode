@@ -45,11 +45,58 @@ TABS
                                               así se sigue la conversación con
                                               una tab que ya está abierta
 
+SUBPROCESOS (servidores, watchers y compilaciones que la app corre por vos)
+  proc start \"npm run dev\" [--name web]       Lo lanza en la carpeta donde corrés esto
+             [--cwd <ruta>] [--wait-for <regex>] (--wait-for: espera a que la salida
+             [--timeout-secs 60]                coincida, p. ej. \"ready|listening\")
+  proc list [--all]                           Los de este workspace (--all: todos), con
+                                              estado, CPU, memoria y errores sin leer
+  proc output <id> [--lines 40] [--grep <re>] Sus logs: por defecto, lo NUEVO desde la
+             [--errors]                       lectura anterior; --errors: solo errores
+  proc wait <id> [--until exit|pattern|idle]  Espera a que termine, a que diga algo
+             [--pattern <re>] [--timeout-secs 120] (--pattern) o a que se calle
+  proc send <id> \"texto\" [--no-enter]         Le escribe, como en su terminal
+  proc stop <id> [--force]                    Ctrl-C y, si no se va, lo mata con todo
+  proc restart <id>                           Lo vuelve a lanzar igual
+
+  Se ven y se manejan en la sección Subprocesos de la app.
+
 OBSERVAR TABS (modo push — evita el polling)
   watch add <id> [--idle 20]                  Empieza a observar una tab
   watch remove <id>                           Deja de observarla
   watch list                                  Tabs observadas y el límite vigente
   watch wait [--timeout 300] [--max 20]       Espera a que alguna tenga novedades
+
+EXTENSIONES (las que suman tools a los agentes de un proyecto)
+  ext list                                    Las que hay, y cuáles están activas acá
+  ext dev [<carpeta>] [--all]                 Registra la extensión de esa carpeta (la
+                                              de acá si no decís) y la activa en este
+                                              proyecto; --all: en todos
+  ext enable <id> [--all]                     La activa en este proyecto (o en todos)
+  ext disable <id> [--all]                    La desactiva en este proyecto (o en todos)
+  ext search [<texto>]                        Las que ofrecen los repositorios (el oficial
+                                              y los que sumes)
+  ext install <id> [--registry <repo>]        La instala y la activa en todos los proyectos
+  ext update [<id>]                           A la última versión (sin id: todas)
+  ext registries [--add <repo>] [--remove <repo>]
+                                              De dónde se instalan: owner/repo, su URL
+                                              de GitHub o una carpeta con registry.json
+  ext remove <id>                             La saca (si vino de un repositorio, la
+                                              borra; una carpeta propia no se toca)
+  ext logs <id> [--lines 100]                 Lo que escribió su proceso
+  ext restart <id>                            Lo para; la próxima llamada lo relanza
+  ext run <id>.<comando> [--json-args '{}']   Corre uno de sus comandos
+
+  Los agentes ven sus tools en las tabs que se abran después de activarla.
+
+LENGUAJES (con una extensión de lenguaje activa: TypeScript, Rust, Java…)
+  lsp diagnostics [<archivo>] [--wait-s 30]   Errores y advertencias del servidor del
+                                              lenguaje, los mismos que subraya el editor
+  lsp definition <archivo> <línea> <columna>  Dónde está definido lo que hay ahí (desde 1)
+  lsp references <archivo> <línea> <columna>  Dónde se usa
+  lsp hover <archivo> <línea> <columna>       Su tipo y su documentación
+  lsp symbols [<texto>] [--path <archivo>]    Buscar funciones y tipos por nombre, o el
+                                              índice de un archivo
 
 VENTANAS
   window list                                 Ventanas abiertas
@@ -91,6 +138,24 @@ NAVEGADOR
                                               Es el mismo camino que usan las 26
                                               herramientas browser_* del MCP.
 
+CANVAS
+  canvas run --json-args '{\"cwd\":\"...\",      Una orden al canvas de un proyecto: read,
+             \"request\":{\"op\":\"read\"}}'        pages, add, update, arrange, view…
+                                              Es el mismo camino que usan las
+                                              herramientas canvas_* del MCP.
+
+ANDROID
+  android run --json-args '{\"cwd\":\"...\",     Una orden al dispositivo Android (adb):
+              \"request\":{\"op\":\"snapshot\"}}'   devices, snapshot, tap, type, key, app…
+                                              Es el mismo camino que usan las
+                                              herramientas android_* del MCP.
+
+IOS (solo macOS, con Xcode)
+  ios run --json-args '{\"cwd\":\"...\",         Una orden a un simulador o a un iPhone:
+          \"request\":{\"op\":\"snapshot\"}}'       devices, snapshot, tap, type, button, app…
+                                              Es el mismo camino que usan las
+                                              herramientas ios_* del MCP.
+
 AGENTES, CUENTAS Y SKILLS
   agents                                      Qué poner en --agent (incluye las custom)
   accounts                                    Qué poner en --account, por TUI
@@ -113,7 +178,9 @@ SERVIDOR MCP (no lo escribís vos: lo lanza la app)
   A diferencia del resto, esto NO devuelve una línea JSON: se queda tomado de stdin
   y stdout hablando JSON-RPC con el agente que lo lanzó. Es el servidor `controlcode`
   que le da sus herramientas: el navegador del proyecto, la orquestación de la flota,
-  la cuenta de git del usuario (PRs, issues, push/pull), preguntarle algo al usuario,
+  la cuenta de git del usuario (PRs, issues, push/pull), los subprocesos (servidores y
+  compilaciones que la app corre por el agente), el canvas del workspace,
+  preguntarle algo al usuario,
   y —solo con --task— el permiso de cada acción.
 
   La app se lo agrega sola al comando de cada tab de Claude Code, con un
@@ -200,6 +267,10 @@ fn main() -> ExitCode {
         }
     };
 
+    // Un subproceso es del workspace desde el que se pide: el de la carpeta donde se
+    // escribió el comando, salvo que se diga otra con --cwd.
+    let parsed = with_caller_cwd(&command, parsed);
+
     match send(&command, parsed) {
         Ok(response) => {
             let body = if response.ok {
@@ -237,6 +308,16 @@ impl CliError {
     }
 }
 
+fn with_caller_cwd(command: &str, mut args: Value) -> Value {
+    if (command.starts_with("proc.") || command.starts_with("ext.") || command.starts_with("lsp."))
+        && args.get("cwd").is_none()
+        && let Ok(dir) = std::env::current_dir()
+    {
+        args["cwd"] = json!(dir.to_string_lossy());
+    }
+    args
+}
+
 /// Grupos que se escriben solos porque tienen una sola acción útil.
 fn shortcut(word: &str) -> Option<&'static str> {
     match word {
@@ -268,6 +349,18 @@ fn positionals(command: &str) -> &'static [&'static str] {
         "workspace.open" => &["workspace"],
         // `ccode ssh run servidor "df -h"`.
         "ssh.run" => &["host", "command"],
+        // `ccode proc start "npm run dev"`, `ccode proc output p3`, `ccode proc send p3 "y"`.
+        "proc.start" => &["command"],
+        "proc.send" => &["id", "text"],
+        "proc.output" | "proc.wait" | "proc.stop" | "proc.restart" => &["id"],
+        // `ccode ext dev ./mi-extension`, `ccode ext logs acme.db`, `ccode ext run acme.db.connect`.
+        "ext.dev" => &["path"],
+        "ext.enable" | "ext.disable" | "ext.remove" | "ext.restart" | "ext.logs" | "ext.run" | "ext.install" | "ext.update" => &["id"],
+        "ext.search" => &["query"],
+        // `ccode lsp diagnostics src/main.rs`, `ccode lsp definition src/main.rs 12 5`.
+        "lsp.diagnostics" => &["path"],
+        "lsp.hover" | "lsp.definition" | "lsp.references" => &["path", "line", "column"],
+        "lsp.symbols" => &["query"],
         _ => &[],
     }
 }
@@ -432,6 +525,8 @@ fn read_timeout_for(command: &str, args: &Value) -> Duration {
             Duration::from_secs(asked + 60)
         }
         "browser.run" => Duration::from_secs(controlcode_lib::ipc::mcp::BROWSER_TIMEOUT_SECS + 15),
+        // Instalar un APK o esperar a que arranque un emulador lleva minutos.
+        "android.run" | "ios.run" => Duration::from_secs(controlcode_lib::ipc::mcp::ANDROID_TIMEOUT_SECS),
         // Esperar a que terminen workers: lo que pidió el agente, más margen.
         "run.await" => {
             let requested = args.pointer("/args/timeout_s").and_then(Value::as_u64).unwrap_or(300).clamp(10, 1800);
@@ -453,6 +548,34 @@ fn read_timeout_for(command: &str, args: &Value) -> Duration {
             let limit = if copying { controlcode_lib::ssh::MAX_TIMEOUT_SECS } else { requested };
             Duration::from_secs(limit + 30)
         }
+        // Esperar a un subproceso: lo pedido (con los mismos topes que el backend) y margen.
+        "proc.wait" | "proc.start" => {
+            // Desde el MCP los parámetros vienen bajo `args`, con los nombres de la tool.
+            let p = args.get("args").filter(|a| a.is_object()).unwrap_or(args);
+            let asked = ["timeoutSecs", "timeout_s"]
+                .iter()
+                .find_map(|k| p.get(*k).and_then(|v| v.as_u64().or_else(|| v.as_str()?.parse().ok())));
+            let waits = p.get("waitFor").or_else(|| p.get("wait_for")).is_some();
+            let default = if command == "proc.wait" { 120 } else if waits { 60 } else { 5 };
+            Duration::from_secs(asked.unwrap_or(default).min(1800) + 20)
+        }
+        // Una tool de una extensión puede pedir hasta media hora; un comando, uno.
+        "ext.call" => Duration::from_secs(controlcode_lib::extensions::manifest::MAX_TOOL_SECS + 30),
+        "ext.run" => Duration::from_secs(90),
+        // Bajan archivos de GitHub, uno por uno.
+        "ext.install" | "ext.update" => Duration::from_secs(600),
+        "ext.search" | "ext.catalog" | "ext.registries" => Duration::from_secs(120),
+        // Esperan a que el servidor termine de analizar (la primera vez, minutos).
+        "lsp.diagnostics" => {
+            let p = args.get("args").filter(|a| a.is_object()).unwrap_or(args);
+            let wait = ["wait_s", "waitS"].iter().find_map(|k| p.get(*k).and_then(|v| v.as_u64().or_else(|| v.as_str()?.parse().ok())));
+            Duration::from_secs(wait.unwrap_or(30).min(300) + 60)
+        }
+        "lsp.hover" | "lsp.definition" | "lsp.references" | "lsp.symbols" => Duration::from_secs(180),
+        // Apagar su proceso le da unos segundos para cerrar.
+        "ext.dev" | "ext.disable" | "ext.remove" | "ext.restart" => Duration::from_secs(20),
+        // Parar espera unos segundos a que se vaya por las buenas.
+        "proc.stop" | "proc.restart" => Duration::from_secs(45),
         "run.approve" => {
             let requested = args
                 .get("timeout")
@@ -570,10 +693,13 @@ fn run_mcp(args: &[String]) -> ExitCode {
     // config, y no hay razón para que el orden en que lo escriba alguien a mano tenga que
     // coincidir con el que escribe la app.
     let mut flags: std::collections::HashMap<&str, String> = std::collections::HashMap::new();
+    // `--approvals`: la tab está en modo HTML y los permisos los contesta su chat.
+    let mut approvals = false;
     let mut rest = args.iter();
     while let Some(flag) = rest.next() {
         match flag.as_str() {
-            name @ ("--task" | "--cwd" | "--tab" | "--prefix") => {
+            "--approvals" => approvals = true,
+            name @ ("--task" | "--cwd" | "--tab" | "--prefix" | "--ext") => {
                 let Some(value) = rest.next() else {
                     eprintln!("Falta el valor de {name}");
                     return ExitCode::from(EXIT_USAGE);
@@ -589,32 +715,44 @@ fn run_mcp(args: &[String]) -> ExitCode {
 
     let context = match (flags.remove("--task"), flags.remove("--cwd")) {
         (Some(task), _) => McpContext::Task(task),
-        (None, Some(cwd)) => McpContext::Cwd { cwd, tab: flags.remove("--tab") },
+        (None, Some(cwd)) => match (flags.remove("--tab"), approvals) {
+            (Some(tab), true) => McpContext::Chat { cwd, tab },
+            (None, true) => {
+                eprintln!("--approvals necesita --tab: los permisos se contestan en el chat de esa tab");
+                return ExitCode::from(EXIT_USAGE);
+            }
+            (tab, false) => McpContext::Cwd { cwd, tab },
+        },
         (None, None) => {
             eprintln!(
-                "Uso: ccode mcp --task <id-de-tarea> | --cwd <carpeta> [--tab <id-de-tab>] [--prefix <prefijo>]"
+                "Uso: ccode mcp --task <id-de-tarea> | --cwd <carpeta> [--tab <id-de-tab> [--approvals]] [--prefix <prefijo>] [--ext <extensión>]"
             );
             return ExitCode::from(EXIT_USAGE);
         }
     };
     // Lo que esta TUI le antepone al nombre de cada tool. Vacío = no antepone nada.
     let prefix = flags.remove("--prefix").unwrap_or_default();
+    let extension = flags.remove("--ext");
+    if extension.is_some() && approvals {
+        eprintln!("--approvals es del servidor de la app, no del de una extensión");
+        return ExitCode::from(EXIT_USAGE);
+    }
 
+    let send = |command: &str, payload: Value| {
+        let response = send_waiting(command, payload).map_err(|e| e.message)?;
+        if response.ok {
+            Ok(response.data.unwrap_or(Value::Null))
+        } else {
+            Err(response.error.unwrap_or_else(|| "la app rechazó el pedido".into()))
+        }
+    };
     let stdin = std::io::stdin();
-    let result = controlcode_lib::ipc::mcp::serve(
-        &context,
-        &prefix,
-        stdin.lock(),
-        std::io::stdout(),
-        |command, payload| {
-            let response = send_waiting(command, payload).map_err(|e| e.message)?;
-            if response.ok {
-                Ok(response.data.unwrap_or(Value::Null))
-            } else {
-                Err(response.error.unwrap_or_else(|| "la app rechazó el pedido".into()))
-            }
-        },
-    );
+    let result = match &extension {
+        Some(extension) => {
+            controlcode_lib::ipc::mcp::serve_extension(&context, extension, stdin.lock(), std::io::stdout(), send)
+        }
+        None => controlcode_lib::ipc::mcp::serve(&context, &prefix, stdin.lock(), std::io::stdout(), send),
+    };
 
     match result {
         Ok(()) => ExitCode::from(EXIT_OK),

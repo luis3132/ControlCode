@@ -135,20 +135,24 @@ pub(super) fn extract_transcript(path: &Path) -> Vec<Turn> {
 /// Transcripción de una sesión de OpenCode, pedida a su propia CLI.
 ///
 /// OpenCode no deja un archivo de sesión legible como el resto de los agentes, así que no
-/// hay nada que pasarle a `extract_transcript`. Lo que sí tiene es `opencode export <id>`,
-/// que escribe la sesión entera como JSON en stdout (el banner informativo va a stderr).
+/// hay nada que pasarle a `extract_transcript`. Lo que sí tiene es `opencode export <id>`
+/// (`opencode session export <id>` desde la 2), que escribe la sesión entera como JSON en stdout (el banner informativo va a stderr).
 ///
-/// Formato verificado contra la v1.18.4: `{ "info": {...}, "messages": [ { "info": {
+/// Formato verificado contra la v1.18.4 (el de la 2 está en [`opencode_message`]): `{ "info": {...}, "messages": [ { "info": {
 /// "role": … }, "parts": [ { "type": "text", "text": … } ] } ] }`. Solo interesan las
 /// partes de tipo `text`: el resto son pasos internos (`step-start`, `reasoning`, `tool`,
 /// `patch`) que no forman parte de la conversación que el usuario quiere exportar.
 pub(super) fn opencode_transcript(session_id: &str, profile: Option<&str>) -> Vec<Turn> {
     let mut command = crate::util::program("opencode");
+    if crate::agents::opencode_uses_service() {
+        command.arg("session");
+    }
     command.args(["export", session_id]).stdin(std::process::Stdio::null());
     // Misma variable con la que se lanzó la tab (ver `accounts`): la sesión de una cuenta
     // alternativa no existe para la instalación del sistema.
     if let Some(dir) = profile {
         command.env("XDG_DATA_HOME", dir);
+        command.args(crate::agents::opencode_launch_args());
     }
     let Ok(output) =
         crate::util::output_with_timeout(&mut command, std::time::Duration::from_secs(30))
@@ -171,23 +175,10 @@ pub(super) fn parse_opencode_export(json: &[u8]) -> Vec<Turn> {
 
     let mut turns: Vec<Turn> = Vec::new();
     for message in messages {
-        let Some(role) = dig(message, &["info", "role"]).and_then(|r| r.as_str()) else { continue };
+        let Some((role, text)) = opencode_message(message) else { continue };
         if role != "user" && role != "assistant" {
             continue;
         }
-        let text = message
-            .get("parts")
-            .and_then(|p| p.as_array())
-            .map(|parts| {
-                parts
-                    .iter()
-                    .filter(|p| p.get("type").and_then(|t| t.as_str()) == Some("text"))
-                    .filter_map(|p| p.get("text").and_then(|t| t.as_str()))
-                    .filter(|t| !t.trim().is_empty())
-                    .collect::<Vec<_>>()
-                    .join("\n\n")
-            })
-            .unwrap_or_default();
         if text.trim().is_empty() {
             continue;
         }
@@ -203,6 +194,32 @@ pub(super) fn parse_opencode_export(json: &[u8]) -> Vec<Turn> {
         }
     }
     turns
+}
+
+/// El rol y el texto de un mensaje, en cualquiera de los dos formatos.
+///
+/// La 1 los pone en `info.role` y `parts[]`. La 2 (verificado con la 2.6.7), en `type`, con
+/// `text` suelto para la persona y `content[]` para el agente.
+fn opencode_message(message: &Value) -> Option<(&str, String)> {
+    let role = dig(message, &["info", "role"]).or_else(|| message.get("type"))?.as_str()?;
+    if let Some(text) = message.get("text").and_then(|t| t.as_str()) {
+        return Some((role, text.to_string()));
+    }
+    let text = message
+        .get("parts")
+        .or_else(|| message.get("content"))
+        .and_then(|p| p.as_array())
+        .map(|parts| {
+            parts
+                .iter()
+                .filter(|p| p.get("type").and_then(|t| t.as_str()) == Some("text"))
+                .filter_map(|p| p.get("text").and_then(|t| t.as_str()))
+                .filter(|t| !t.trim().is_empty())
+                .collect::<Vec<_>>()
+                .join("\n\n")
+        })
+        .unwrap_or_default();
+    Some((role, text))
 }
 
 pub(super) fn format_ts(unix_seconds: i64) -> String {
@@ -363,4 +380,35 @@ pub fn export_session_markdown(
 ) -> Result<(), String> {
     let markdown = session_markdown(history_id, db)?;
     std::fs::write(&dest_path, markdown).map_err(|e| e.to_string())
+}
+
+/// La conversación de una sesión de cualquier agente, por id exacto: los turnos de la
+/// persona y del agente, en orden, solo con su texto. Es lo que el chat muestra al abrir
+/// una sesión de una CLI que no es Claude Code (de esa lee todo, herramientas incluidas).
+///
+/// Nunca "la más reciente de la carpeta": mostrar otra conversación como si fuera la de la
+/// tab es peor que no mostrar ninguna.
+pub fn conversation(agent_id: &str, cwd: &str, session_id: &str, profile: Option<&Path>) -> Vec<(String, String)> {
+    use crate::agents::SessionSource;
+    use super::title::*;
+    let source = crate::agents::agent_def(agent_id).map_or(SessionSource::None, |d| d.sessions);
+    let turns = match source {
+        SessionSource::ProcessQuery => opencode_transcript(session_id, profile.and_then(Path::to_str)),
+        SessionSource::CodexRollouts => {
+            codex_session_file_by_id(session_id, profile).map(|p| extract_transcript(&p)).unwrap_or_default()
+        }
+        SessionSource::GeminiTmp => {
+            gemini_session_file_by_id(&gemini_home(), cwd, session_id).map(|p| extract_transcript(&p)).unwrap_or_default()
+        }
+        SessionSource::KimiSessions => kimi_session_dir_by_id(session_id)
+            .and_then(|d| kimi_wire_file(&d))
+            .map(|p| extract_transcript(&p))
+            .unwrap_or_default(),
+        _ => Vec::new(),
+    };
+    turns
+        .into_iter()
+        .filter(|t| !(agent_id == "codex" && codex_is_synthetic(&t.text)))
+        .map(|t| (t.role, t.text))
+        .collect()
 }

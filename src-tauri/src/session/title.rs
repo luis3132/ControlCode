@@ -203,7 +203,7 @@ pub(super) fn claude_project_slug(cwd: &str) -> String {
 /// Con una cuenta alternativa, TODO lo de Claude Code vive ahí adentro — incluidos los
 /// transcripts — así que buscar en `~/.claude` daría siempre "sin sesión": ni título ni
 /// resume. `None` = la cuenta del sistema.
-pub(super) fn claude_project_dir(cwd: &str, profile: Option<&Path>) -> PathBuf {
+pub(crate) fn claude_project_dir(cwd: &str, profile: Option<&Path>) -> PathBuf {
     let root = match profile {
         Some(dir) => dir.to_path_buf(),
         None => dirs::home_dir().unwrap_or_default().join(".claude"),
@@ -633,6 +633,7 @@ pub(super) fn opencode_sessions(cwd: &str, profile: Option<&Path>) -> Vec<Openco
     // listaría las sesiones de la cuenta del sistema y el título saldría cruzado.
     if let Some(dir) = profile {
         command.env("XDG_DATA_HOME", dir);
+        command.args(crate::agents::opencode_launch_args());
     }
     // Con plazo: esta función corre en el camino de cerrar una tab, y un `opencode`
     // colgado no puede dejar a la app esperándolo para siempre.

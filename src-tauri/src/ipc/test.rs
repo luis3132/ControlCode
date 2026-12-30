@@ -432,7 +432,128 @@ fn una_tab_ve_el_navegador_y_una_tarea_ademas_el_broker() {
     // Las de otras computadoras por SSH: todas se ofrecen.
     let ssh: Vec<String> = offered.iter().filter(|n| n.contains("__ssh_")).cloned().collect();
     assert_eq!(ssh.len(), crate::ssh::tools::SSH_TOOLS.len());
-    assert_eq!(browser.len() + orchestration.len() + git.len() + ssh.len() + 1, offered.len());
+    // Las de subprocesos: todas se ofrecen; se aprueban solas las que solo miran.
+    let process = super::mcp::process_tool_names();
+    assert!(process.iter().all(|n| offered.contains(n)), "{process:?}");
+    let process_read = super::mcp::process_read_tool_names();
+    assert!(process_read.iter().all(|n| process.contains(n)));
+    assert!(!process_read.iter().any(|n| n.ends_with("_start") || n.ends_with("_stop") || n.ends_with("_send")));
+    // Las del canvas: todas se ofrecen.
+    let canvas = super::mcp::canvas_tool_names();
+    assert!(canvas.iter().all(|n| offered.contains(n)), "{canvas:?}");
+    // Las de Android: todas se ofrecen, haya o no `adb` en este equipo (si no hay, el servidor
+    // no las lista, pero el permiso no estorba).
+    let android = offered.iter().filter(|n| n.contains("__android_")).count();
+    // Igual las de iOS, fuera de macOS.
+    let ios = offered.iter().filter(|n| n.contains("__ios_")).count();
+    // Las de lenguaje: todas se ofrecen y se aprueban solas (solo le preguntan al servidor).
+    let lsp = super::mcp::lsp_tool_names();
+    assert!(lsp.iter().all(|n| offered.contains(n)), "{lsp:?}");
+    assert!(lsp.iter().all(|n| super::mcp::auto_approved(n.trim_start_matches("mcp__controlcode__"))));
+    assert_eq!(browser.len() + orchestration.len() + git.len() + process.len() + canvas.len() + lsp.len() + android + ios + ssh.len() + 1, offered.len());
+}
+
+/// Usar el teléfono como una persona se aprueba solo, como el navegador. Lo que no vuelve
+/// solo (instalar o borrar apps, el shell libre) o gasta (arrancar un emulador) lo aprueba la
+/// persona.
+#[test]
+fn android_se_aprueba_solo_salvo_instalar_shell_y_emulador() {
+    use super::mcp::{annotations, auto_approved};
+    for name in [
+        "android_devices", "android_snapshot", "android_screenshot", "android_tap", "android_swipe",
+        "android_type", "android_key", "android_app", "android_wait", "android_logcat",
+    ] {
+        assert!(auto_approved(name), "{name}");
+    }
+    for name in ["android_install", "android_shell", "android_emulator"] {
+        assert!(!auto_approved(name), "{name}");
+    }
+    assert_eq!(annotations("android_snapshot")["readOnlyHint"], json!(true));
+    assert_eq!(annotations("android_tap")["readOnlyHint"], json!(false));
+    assert_eq!(annotations("android_shell")["destructiveHint"], json!(true));
+}
+
+/// Las mismas reglas con un iPhone o un simulador.
+#[test]
+fn ios_se_aprueba_solo_salvo_instalar_y_los_simuladores() {
+    use super::mcp::{annotations, auto_approved};
+    for name in [
+        "ios_devices", "ios_snapshot", "ios_screenshot", "ios_tap", "ios_swipe", "ios_type", "ios_key", "ios_button",
+        "ios_app", "ios_wait", "ios_log",
+    ] {
+        assert!(auto_approved(name), "{name}");
+    }
+    for name in ["ios_install", "ios_simulator"] {
+        assert!(!auto_approved(name), "{name}");
+    }
+    assert_eq!(annotations("ios_snapshot")["readOnlyHint"], json!(true));
+    assert_eq!(annotations("ios_tap")["readOnlyHint"], json!(false));
+    assert_eq!(annotations("ios_install")["destructiveHint"], json!(true));
+}
+
+/// Afuera de macOS no hay con qué: no se ofrecen ni se nombran en las instrucciones.
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn ios_no_aparece_fuera_de_macos() {
+    let listed = super::mcp::tools_for(&super::mcp::McpContext::Task("t".into()), "");
+    assert!(!listed.iter().any(|t| t["name"].as_str().is_some_and(|n| n.starts_with("ios_"))));
+    assert!(listed.iter().any(|t| t["name"] == "browser_click"));
+}
+
+/// El canvas se aprueba solo —acomodar la vista es para lo que está— salvo lanzar un agente
+/// desde él, que gasta como la flota. Leerlo es lo único que no cambia nada.
+#[test]
+fn el_canvas_se_aprueba_solo_salvo_lanzar_un_agente() {
+    use super::mcp::{annotations, auto_approved};
+    for name in [
+        "canvas_read", "canvas_pages", "canvas_add", "canvas_update", "canvas_arrange", "canvas_view",
+        "diagram_create", "diagram_read", "diagram_edit", "diagram_export",
+        "doc_create", "doc_write", "doc_export", "asset_capture",
+        "slides_create", "slide_write", "slides_read", "slides_edit", "slides_goto", "slides_export",
+    ] {
+        assert!(auto_approved(name), "{name}");
+    }
+    assert!(!auto_approved("canvas_spawn"));
+    assert_eq!(annotations("canvas_read")["readOnlyHint"], json!(true));
+    assert_eq!(annotations("diagram_read")["readOnlyHint"], json!(true));
+    assert_eq!(annotations("slides_read")["readOnlyHint"], json!(true));
+    assert_eq!(annotations("canvas_add")["readOnlyHint"], json!(false));
+    assert_eq!(annotations("canvas_spawn")["destructiveHint"], json!(false));
+}
+
+/// Una tool del canvas le pide a la app `canvas.run` con su operación, sus argumentos y
+/// quién pide: la tab es lo que hace que lo que toca se pinte de su color.
+#[test]
+fn las_tools_del_canvas_piden_su_operacion_con_quien_pide() {
+    let call = json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/call",
+        "params": { "name": "canvas_add", "arguments": { "kind": "note", "text": "hola" } } });
+    let (out, seen) = mcp_session(&McpContext::Cwd { cwd: "/p".into(), tab: Some("t1".into()) }, &[call], |_, _| {
+        Ok(json!({ "text": "Added n1" }))
+    });
+    assert_eq!(seen[0].0, "canvas.run");
+    assert_eq!(seen[0].1, json!({ "cwd": "/p", "tabId": "t1", "request": { "op": "add", "kind": "note", "text": "hola" } }));
+    assert_eq!(out[0]["result"]["content"][0]["text"], "Added n1");
+}
+
+/// Las tools de subprocesos le piden a la app `proc.<acción>` con quién pide y sus
+/// argumentos, y le devuelven al agente el texto de la respuesta.
+#[test]
+fn las_tools_de_subprocesos_piden_su_accion_con_quien_pide() {
+    let call = json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/call",
+        "params": { "name": "process_start", "arguments": { "command": "npm run dev", "wait_for": "ready" } } });
+    let (out, seen) = mcp_session(&McpContext::Cwd { cwd: "/p".into(), tab: Some("t9".into()) }, &[call], |_, _| {
+        Ok(json!({ "text": "Ready." }))
+    });
+    assert_eq!(seen[0].0, "proc.start");
+    assert_eq!(seen[0].1["cwd"], "/p");
+    assert_eq!(seen[0].1["tabId"], "t9");
+    assert_eq!(seen[0].1["args"]["command"], "npm run dev");
+    assert_eq!(out[0]["result"]["content"][0]["text"], "Ready.");
+    // Mirar no pide permiso; lanzar, escribir y parar sí, y parar se marca destructivo.
+    assert!(super::mcp::auto_approved("process_output") && super::mcp::auto_approved("process_list"));
+    assert!(!super::mcp::auto_approved("process_start") && !super::mcp::auto_approved("process_send"));
+    assert_eq!(super::mcp::annotations("process_stop")["destructiveHint"], true);
+    assert_eq!(super::mcp::annotations("process_wait")["readOnlyHint"], true);
 }
 
 /// OpenCode registra las tools de un servidor MCP con el nombre del servidor de prefijo
@@ -578,6 +699,51 @@ fn las_tools_que_lanzan_agentes_no_se_permiten_con_las_de_lectura() {
     }
 }
 
+/// Una tab en modo HTML no tiene TUI que pregunte: ve el puente de permisos, y lo que
+/// manda lleva su tab, su carpeta y el id de la herramienta.
+#[test]
+fn una_tab_en_modo_html_ve_el_broker_y_pregunta_con_su_carpeta() {
+    let chat = McpContext::Chat { cwd: "/p".into(), tab: "tab-4".into() };
+    let list = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" });
+    let (tools, _) = mcp_session(&chat, &[list], |_, _| Ok(json!({})));
+    assert_eq!(tool_names(&tools[0])[0], "approve_tool_use");
+
+    let ask = call(2, "approve_tool_use", json!({ "tool_name": "Edit", "input": { "file_path": "/p/a" }, "tool_use_id": "toolu_1" }));
+    let (out, sent) = mcp_session(&chat, &[ask], |_, _| Ok(json!({ "allow": true })));
+    assert_eq!(sent[0].0, "run.approve");
+    assert_eq!(sent[0].1["tabId"], "tab-4");
+    assert_eq!(sent[0].1["cwd"], "/p");
+    assert_eq!(sent[0].1["toolUseId"], "toolu_1");
+    assert!(sent[0].1.get("taskId").is_none());
+    let text = out[0]["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(text.contains("\"behavior\":\"allow\""), "{text}");
+
+    // Una tab de consola no puede llamarla aunque sepa el nombre.
+    let ask = call(3, "approve_tool_use", json!({ "tool_name": "Edit", "input": {} }));
+    let (out, sent) = mcp_session(&McpContext::Cwd { cwd: "/p".into(), tab: Some("tab-4".into()) }, &[ask], |_, _| Ok(json!({ "allow": true })));
+    assert!(sent.is_empty());
+    assert_eq!(out[0]["result"]["isError"], true);
+}
+
+/// Lo que la app devuelve como `updatedInput` (las respuestas de una pregunta) es lo que
+/// recibe el agente; sin eso, el input tal cual lo pidió.
+#[test]
+fn el_input_aprobado_es_el_que_manda_la_app_si_manda_uno() {
+    let chat = McpContext::Chat { cwd: "/p".into(), tab: "tab-4".into() };
+    let ask = call(2, "approve_tool_use", json!({ "tool_name": "AskUserQuestion", "input": { "questions": [] } }));
+    let (out, _) = mcp_session(&chat, std::slice::from_ref(&ask), |_, _| {
+        Ok(json!({ "allow": true, "updatedInput": { "questions": [], "answers": { "q": "a" } } }))
+    });
+    let text = out[0]["result"]["content"][0]["text"].as_str().unwrap();
+    let body: serde_json::Value = serde_json::from_str(text).unwrap();
+    assert_eq!(body["updatedInput"]["answers"]["q"], "a");
+
+    let (out, _) = mcp_session(&chat, &[ask], |_, _| Ok(json!({ "allow": true, "updatedInput": null })));
+    let text = out[0]["result"]["content"][0]["text"].as_str().unwrap();
+    let body: serde_json::Value = serde_json::from_str(text).unwrap();
+    assert_eq!(body["updatedInput"], json!({ "questions": [] }));
+}
+
 /// Una tool de orquestación viaja con quién la pide y sus argumentos tal cual: la app
 /// decide sobre qué run actúa, no el agente.
 #[test]
@@ -674,15 +840,19 @@ fn el_barrido_borra_los_configs_de_tabs_y_tareas_que_ya_no_estan() {
 
     let dir = std::env::temp_dir().join(format!("cc-mcp-sweep-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&dir).unwrap();
-    for name in ["tab-viva.json", "tab-cerrada.json", "tarea-viva.json", "tarea-borrada.json"] {
+    // Los de Gemini son dos por tab (settings y política): se barren igual.
+    for name in [
+        "tab-viva.json", "tab-cerrada.json", "tarea-viva.json", "tarea-borrada.json",
+        "tab-viva.gemini.json", "tab-viva.gemini.toml", "tab-cerrada.gemini.json", "tab-cerrada.gemini.toml",
+    ] {
         std::fs::write(dir.join(name), "{}").unwrap();
     }
 
-    assert_eq!(super::mcp::sweep_configs_in(&dir, &conn), 2);
+    assert_eq!(super::mcp::sweep_configs_in(&dir, &conn), 4);
     let mut quedaron: Vec<String> =
         std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
     quedaron.sort();
-    assert_eq!(quedaron, vec!["tab-viva.json", "tarea-viva.json"]);
+    assert_eq!(quedaron, vec!["tab-viva.gemini.json", "tab-viva.gemini.toml", "tab-viva.json", "tarea-viva.json"]);
 
     // Y es idempotente: correrlo de nuevo no borra lo que sí está vivo.
     assert_eq!(super::mcp::sweep_configs_in(&dir, &conn), 0);
@@ -891,4 +1061,56 @@ fn ssh_run_viaja_a_la_app_con_su_carpeta_y_vuelve_como_texto() {
         json!({ "cwd": "/proyecto", "tabId": "t1", "tool": "ssh_run", "args": args })
     );
     assert_eq!(responses[0]["result"]["content"][0]["text"], "exit code: 0\n--- stdout\nok");
+}
+
+/// Codex recibe el servidor con `-c` sobre su config.toml: el comando, sus argumentos (la
+/// tab va adentro), un timeout que alcance para las tools que esperan, y la aprobación.
+#[test]
+fn codex_recibe_el_servidor_por_claves_de_su_config() {
+    let args = super::mcp::codex_config_args("/opt/cc/ccode", &["mcp", "--cwd", "/p", "--tab", "t1"]);
+    let values: Vec<&String> = args.iter().skip(1).step_by(2).collect();
+    assert!(args.iter().step_by(2).all(|a| a == "-c"), "{args:?}");
+    assert!(values.contains(&&r#"mcp_servers.controlcode.command="/opt/cc/ccode""#.to_string()));
+    assert!(values.contains(&&r#"mcp_servers.controlcode.args=["mcp","--cwd","/p","--tab","t1"]"#.to_string()));
+    assert!(values.contains(&&r#"mcp_servers.controlcode.default_tools_approval_mode="writes""#.to_string()));
+    // El navegador se aprueba solo aunque escriba en la página; lanzar y subir, no.
+    assert!(values.contains(&&r#"mcp_servers.controlcode.tools.browser_click.approval_mode="approve""#.to_string()));
+    assert!(!values.iter().any(|v| v.contains("tools.git_push.") || v.contains("tools.process_start.")));
+    // Las de solo lectura no hace falta nombrarlas: `writes` ya no pregunta por ellas.
+    assert!(!values.iter().any(|v| v.contains("tools.process_output.")));
+}
+
+/// Gemini: nuestro servidor se suma a los settings de sistema que ya hubiera, y la política
+/// permite solo lo que se aprueba solo.
+#[test]
+fn gemini_recibe_el_servidor_sin_perder_los_settings_de_sistema() {
+    let base = json!({ "mcpServers": { "suyo": { "command": "x" } }, "general": { "vimMode": true } });
+    let settings = super::mcp::gemini_settings(&base, "/opt/cc/ccode", &["mcp", "--cwd", "/p"]);
+    assert_eq!(settings["mcpServers"]["suyo"]["command"], "x");
+    assert_eq!(settings["general"]["vimMode"], true);
+    assert_eq!(settings["mcpServers"]["controlcode"]["command"], "/opt/cc/ccode");
+    assert_eq!(settings["mcpServers"]["controlcode"]["args"], json!(["mcp", "--cwd", "/p"]));
+
+    let policy = super::mcp::gemini_policy();
+    assert!(policy.contains("toolName = \"browser_click\"") && policy.contains("toolName = \"process_output\""));
+    assert!(!policy.contains("\"git_push\"") && !policy.contains("\"process_start\""));
+    assert!(policy.contains("mcpName = \"controlcode\"") && policy.contains("decision = \"allow\""));
+}
+
+/// Un agente puede tener varias pestañas: cada tool del navegador acepta `tab` para decir
+/// en cuál, y `browser_tabs` las lista. Sin eso caía siempre en la última que usó.
+#[test]
+fn toda_tool_del_navegador_acepta_tab() {
+    use super::mcp::{annotations, auto_approved};
+    let listed = super::mcp::tools_for(&super::mcp::McpContext::Task("t".into()), "");
+    let browser: Vec<_> =
+        listed.iter().filter(|t| t["name"].as_str().is_some_and(|n| n.starts_with("browser_"))).collect();
+    assert!(browser.iter().any(|t| t["name"] == "browser_tabs"));
+    for tool in &browser {
+        assert_eq!(tool["inputSchema"]["properties"]["tab"]["type"], "integer", "{}", tool["name"]);
+    }
+    let navigate = browser.iter().find(|t| t["name"] == "browser_navigate").unwrap();
+    assert_eq!(navigate["inputSchema"]["properties"]["new_tab"]["type"], "boolean");
+    assert!(auto_approved("browser_tabs"));
+    assert_eq!(annotations("browser_tabs")["readOnlyHint"], json!(true));
 }

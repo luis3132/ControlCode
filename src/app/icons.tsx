@@ -59,21 +59,6 @@ export function DotsIcon({ className }: IconProps) {
 }
 
 /**
- * El anillo de "corriendo": un arco sobre una pista tenue.
- *
- * No gira. Una animación por cada agente en un panel con varios es ruido constante en la
- * periferia de la vista, y acá el estado se lee de un vistazo sin necesidad de moverse.
- */
-export function RunningIcon({ className }: IconProps) {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" strokeWidth={2.6} strokeLinecap="round" className={className}>
-      <circle cx="12" cy="12" r="9" stroke="currentColor" opacity={0.25} />
-      <path d="M12 3a9 9 0 019 9" stroke="currentColor" />
-    </svg>
-  );
-}
-
-/**
  * Carpeta abierta: la que está desplegada en el explorador.
  *
  * Va acá porque la librería solo trae la cerrada. Y a diferencia del resto de este
@@ -107,6 +92,93 @@ export function GlobeIcon({ className }: IconProps) {
     <svg {...BASE} className={className}>
       <circle cx="12" cy="12" r="9" />
       <path d="M3 12h18M12 3c2.5 2.7 3.8 5.7 3.8 9s-1.3 6.3-3.8 9c-2.5-2.7-3.8-5.7-3.8-9S9.5 5.7 12 3z" />
+    </svg>
+  );
+}
+
+/** Teléfono: un dispositivo Android. */
+export function PhoneIcon({ className }: IconProps) {
+  return (
+    <svg {...BASE} className={className}>
+      <rect x="6.5" y="2.5" width="11" height="19" rx="2.5" />
+      <path d="M10.5 18.5h3" />
+    </svg>
+  );
+}
+
+/** Un iPhone: el mismo teléfono, con la isla arriba. */
+export function IphoneIcon({ className }: IconProps) {
+  return (
+    <svg {...BASE} className={className}>
+      <rect x="6.5" y="2.5" width="11" height="19" rx="3" />
+      <path d="M10.75 5.5h2.5" />
+    </svg>
+  );
+}
+
+/** Cámara: sacar una captura. */
+export function CameraIcon({ className }: IconProps) {
+  return (
+    <svg {...BASE} className={className}>
+      <path d="M4 8.5h3.5L9 6h6l1.5 2.5H20a1 1 0 011 1V18a1 1 0 01-1 1H4a1 1 0 01-1-1V9.5a1 1 0 011-1z" />
+      <circle cx="12" cy="13.5" r="3.2" />
+    </svg>
+  );
+}
+
+/** Candado: bloquear el teléfono. */
+export function LockIcon({ className }: IconProps) {
+  return (
+    <svg {...BASE} className={className}>
+      <rect x="5.5" y="10.5" width="13" height="9.5" rx="2" />
+      <path d="M8.5 10.5V8a3.5 3.5 0 017 0v2.5" />
+    </svg>
+  );
+}
+
+/** Los tres botones de navegación de Android: atrás (triángulo), inicio (círculo) y
+ *  recientes (cuadrado), como se dibujan en el teléfono. */
+export function NavBackIcon({ className }: IconProps) {
+  return (
+    <svg {...BASE} className={className}>
+      <path d="M16 5.5v13L6 12z" />
+    </svg>
+  );
+}
+
+export function NavHomeIcon({ className }: IconProps) {
+  return (
+    <svg {...BASE} className={className}>
+      <circle cx="12" cy="12" r="6.5" />
+    </svg>
+  );
+}
+
+export function NavRecentsIcon({ className }: IconProps) {
+  return (
+    <svg {...BASE} className={className}>
+      <rect x="6" y="6" width="12" height="12" rx="2" />
+    </svg>
+  );
+}
+
+/** Parlante: el volumen del dispositivo. `up` suma las ondas. */
+export function VolumeIcon({ className, up }: IconProps & { up?: boolean }) {
+  return (
+    <svg {...BASE} className={className}>
+      <path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z" />
+      <path d="M15.5 9.5a3.5 3.5 0 010 5" />
+      {up && <path d="M18 7a7 7 0 010 10" />}
+    </svg>
+  );
+}
+
+/** Encendido: el botón de bloqueo del teléfono. */
+export function PowerIcon({ className }: IconProps) {
+  return (
+    <svg {...BASE} className={className}>
+      <path d="M12 3.5v8" />
+      <path d="M7 6.5a7 7 0 1010 0" />
     </svg>
   );
 }
@@ -352,6 +424,139 @@ export function FilePlusIcon({ className }: IconProps) {
     <svg {...BASE} className={className}>
       <path d="M14 3H7a2 2 0 00-2 2v14a2 2 0 002 2h10a2 2 0 002-2V8z" />
       <path d="M14 3v5h5M12 11.5v5M9.5 14h5" />
+    </svg>
+  );
+}
+
+/** Subprocesos: una línea de actividad, el pulso de algo que corre. */
+export function ProcessIcon({ className }: IconProps) {
+  return (
+    <svg {...BASE} className={className}>
+      <path d="M3 12h4l2.5-6 5 12 2.5-6h4" />
+    </svg>
+  );
+}
+
+/** Avisos: la campana. */
+export function BellIcon({ className }: IconProps) {
+  return (
+    <svg {...BASE} className={className}>
+      <path d="M6 16v-5a6 6 0 0 1 12 0v5l1.5 2h-15z" />
+      <path d="M10 21h4" />
+    </svg>
+  );
+}
+
+/** Tres tarjetas sueltas sobre un lienzo: el modo canvas. */
+export function CanvasIcon({ className }: IconProps) {
+  return (
+    <svg {...BASE} className={className}>
+      <rect x="3" y="4" width="8" height="7" rx="1.5" />
+      <rect x="14" y="7" width="7" height="6" rx="1.5" />
+      <rect x="6" y="14" width="9" height="6" rx="1.5" />
+    </svg>
+  );
+}
+
+/** Una nota adhesiva con la esquina doblada. */
+export function NoteIcon({ className }: IconProps) {
+  return (
+    <svg {...BASE} className={className}>
+      <path d="M5 4h14v10l-5 6H5z" />
+      <path d="M14 20v-6h5" />
+      <path d="M8.5 8.5h7M8.5 11.5h4" />
+    </svg>
+  );
+}
+
+/** Cuatro rectángulos en grilla: ordenar. */
+export function ArrangeIcon({ className }: IconProps) {
+  return (
+    <svg {...BASE} className={className}>
+      <rect x="4" y="4" width="7" height="7" rx="1.2" />
+      <rect x="13" y="4" width="7" height="7" rx="1.2" />
+      <rect x="4" y="13" width="7" height="7" rx="1.2" />
+      <rect x="13" y="13" width="7" height="7" rx="1.2" />
+    </svg>
+  );
+}
+
+/** Las cuatro esquinas de un encuadre: ver todo. */
+export function FitIcon({ className }: IconProps) {
+  return (
+    <svg {...BASE} className={className}>
+      <path d="M4 9V5a1 1 0 0 1 1-1h4M15 4h4a1 1 0 0 1 1 1v4M20 15v4a1 1 0 0 1-1 1h-4M9 20H5a1 1 0 0 1-1-1v-4" />
+    </svg>
+  );
+}
+
+/** Una lupa con un más: ver al 100%. */
+export function ZoomInIcon({ className }: IconProps) {
+  return (
+    <svg {...BASE} className={className}>
+      <circle cx="11" cy="11" r="6.5" />
+      <path d="M20 20l-4.4-4.4M11 8.5v5M8.5 11h5" />
+    </svg>
+  );
+}
+
+/** Dos cajas unidas por una flecha en escalera: un diagrama. */
+export function DiagramIcon({ className }: IconProps) {
+  return (
+    <svg {...BASE} className={className}>
+      <rect x="3" y="4" width="7" height="5" rx="1.2" />
+      <rect x="14" y="15" width="7" height="5" rx="1.2" />
+      <path d="M6.5 9v4.5h11V15" />
+    </svg>
+  );
+}
+
+/** Una hoja con renglones: un documento. */
+export function DocIcon({ className }: IconProps) {
+  return (
+    <svg {...BASE} className={className}>
+      <path d="M6 3h8l4 4v14H6z" />
+      <path d="M14 3v4h4M9 12h6M9 15.5h6M9 9h2" />
+    </svg>
+  );
+}
+
+/** Una pantalla sobre un atril: una presentación. */
+export function SlidesIcon({ className }: IconProps) {
+  return (
+    <svg {...BASE} className={className}>
+      <rect x="3" y="4" width="18" height="12" rx="1.5" />
+      <path d="M12 16v4M8.5 20h7M7 8.5h6M7 11.5h4" />
+    </svg>
+  );
+}
+
+/** Extensión: la pieza de rompecabezas, lo que se le agrega a la app. */
+export function PuzzleIcon({ className }: IconProps) {
+  return (
+    <svg {...BASE} className={className}>
+      <path d="M9 4.5a2 2 0 1 1 4 0V6h3a1 1 0 0 1 1 1v3h1.5a2 2 0 1 1 0 4H17v3a1 1 0 0 1-1 1h-3v-1.5a2 2 0 1 0-4 0V18H6a1 1 0 0 1-1-1v-3h1.5a2 2 0 1 0 0-4H5V7a1 1 0 0 1 1-1h3z" />
+    </svg>
+  );
+}
+
+/** Chinche: fijar algo en una barra. */
+export function PinIcon({ className }: IconProps) {
+  return (
+    <svg {...BASE} className={className}>
+      <path d="M9 4h6l-1 5 3 3v2H7v-2l3-3z" />
+      <path d="M12 14v6" />
+    </svg>
+  );
+}
+
+/** Problemas: el triángulo de advertencia, como en la barra de estado de un IDE. */
+export function ProblemsIcon({ className }: IconProps) {
+  return (
+    <svg {...BASE} className={className}>
+      <path d="M10.3 4.2 2.7 17.5A2 2 0 0 0 4.4 20.5h15.2a2 2 0 0 0 1.7-3L13.7 4.2a2 2 0 0 0-3.4 0z" />
+      <path d="M12 9.5v4" />
+      <path d="M12 17h.01" />
     </svg>
   );
 }

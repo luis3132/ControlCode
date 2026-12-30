@@ -6,6 +6,36 @@ use tauri::{AppHandle, Emitter, Manager};
 const MIN_WINDOW_WIDTH: f64 = 900.0;
 const MIN_WINDOW_HEIGHT: f64 = 600.0;
 
+/// Lo común a toda ventana nueva. Debe coincidir con la ventana "main" de tauri.conf.json
+/// (y en macOS, de tauri.macos.conf.json).
+fn window_builder<'a>(
+    app: &'a AppHandle,
+    label: &str,
+) -> tauri::WebviewWindowBuilder<'a, tauri::Wry, AppHandle> {
+    let builder = tauri::WebviewWindowBuilder::new(app, label, tauri::WebviewUrl::App("/".into()))
+        .title(label)
+        .min_inner_size(MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT)
+        .decorations(cfg!(target_os = "macos"))
+        .transparent(true);
+    // En macOS los botones son los del sistema, encima del encabezado de la app y centrados
+    // en su alto; el hueco se lo deja `WindowLights`. Sin título: ya está en la barra de menú.
+    // El nombre se ve en el menú Ventana y en Mission Control, donde la etiqueta no dice nada.
+    // El desenfoque es el de una barra lateral; lo tapa todo menos ella (ver `cc-side`).
+    #[cfg(target_os = "macos")]
+    let builder = builder
+        .title("Control Code")
+        .effects(
+            tauri::window::EffectsBuilder::new()
+                .effect(tauri::window::Effect::Sidebar)
+                .state(tauri::window::EffectState::FollowsWindowActiveState)
+                .build(),
+        )
+        .title_bar_style(tauri::TitleBarStyle::Overlay)
+        .hidden_title(true)
+        .traffic_light_position(tauri::LogicalPosition::new(14.0, 20.0));
+    builder
+}
+
 /// Recrea ventanas nativas a partir de filas guardadas en SQLite (posición, tamaño).
 /// Usada tanto al arrancar la app (restaura todo lo que estaba `is_open = 1`) como al
 /// abrir un workspace guardado en caliente desde la UI.
@@ -60,11 +90,7 @@ pub fn restore_windows(app: &AppHandle, rows: Vec<WindowRow>, reuse_main: bool) 
         }
         live_labels.insert(label.clone());
 
-        let mut builder = tauri::WebviewWindowBuilder::new(app, &label, tauri::WebviewUrl::App("/".into()))
-            .title(&label)
-            .decorations(false)
-            .transparent(true)
-            .min_inner_size(MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT);
+        let mut builder = window_builder(app, &label);
 
         if let (Some(width), Some(height)) = (w.width, w.height) {
             builder = builder.inner_size(
@@ -106,6 +132,35 @@ pub fn restore_windows(app: &AppHandle, rows: Vec<WindowRow>, reuse_main: bool) 
     Ok(())
 }
 
+/// Al arrancar, Tauri ya creó la ventana "main" (`tauri.conf.json`) y `restore_windows` la
+/// reusa solo si alguna fila del workspace se llama así. Después de un "Abrir aquí" esa fila
+/// queda con otro label, y entonces se restauraban las ventanas del workspace y además
+/// quedaba "main" en blanco, en `default`: su autoguardado le subía el `last_active` a
+/// `default` y el arranque siguiente abría el workspace equivocado. Acá la primera ventana
+/// con tabs pasa a llamarse "main".
+pub fn adopt_main(db: &DbConnection, rows: &mut [WindowRow]) -> Result<(), String> {
+    if rows.iter().any(|w| w.label == "main") {
+        return Ok(());
+    }
+    let Some(first) = rows
+        .iter_mut()
+        .find(|w| database::count_tabs_for_window(db, &w.id).unwrap_or(0) > 0)
+    else {
+        return Ok(());
+    };
+    // El label es único en toda la tabla: si lo tiene una fila de otro workspace, se le da otro.
+    let taken: Option<String> = {
+        let conn = db.lock().map_err(|e| e.to_string())?;
+        conn.query_row("SELECT id FROM windows WHERE label = 'main'", [], |r| r.get(0)).ok()
+    };
+    if let Some(other) = taken {
+        database::rename_window_label(db, &other, &database::fresh_window_label())?;
+    }
+    database::rename_window_label(db, &first.id, "main")?;
+    first.label = "main".into();
+    Ok(())
+}
+
 /// Crea una ventana nativa en blanco (sin tabs) para un workspace específico. Usado
 /// cuando un workspace se queda sin ninguna ventana viva que mostrar: al cerrar la única
 /// ventana que le quedaba (ver `close_and_forget_window`), o al intentar "abrir" un
@@ -114,12 +169,8 @@ pub fn restore_windows(app: &AppHandle, rows: Vec<WindowRow>, reuse_main: bool) 
 /// si eso deja al workspace sin ninguna ventana recreada, hay que abrirle una en blanco).
 fn spawn_blank_window(app: &AppHandle, db: &DbConnection, workspace_id: &str) -> Result<(), String> {
     let label = database::create_blank_window_row(db, workspace_id)?;
-    tauri::WebviewWindowBuilder::new(app, &label, tauri::WebviewUrl::App("/".into()))
-        .title(&label)
+    window_builder(app, &label)
         .inner_size(900.0, 650.0)
-        .min_inner_size(MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT)
-        .decorations(false)
-        .transparent(true)
         .build()
         .map_err(|e| e.to_string())?;
     let _ = app.emit("cc-workspace-changed", ());
@@ -141,6 +192,7 @@ pub async fn open_workspace(
     app: tauri::AppHandle,
     workspace_id: String,
     close_current: bool,
+    close_label: Option<String>,
 ) -> Result<(), String> {
     let db = app.state::<DbConnection>();
 
@@ -161,15 +213,18 @@ pub async fn open_workspace(
         .find_map(|row| app.get_webview_window(&row.label));
     if let Some(win) = live_window {
         database::touch_workspace_now(&db, &workspace_id)?;
-        let _ = win.unminimize();
-        let _ = win.set_focus();
+        raise(&win);
         return Ok(());
     }
 
     database::touch_workspace_now(&db, &workspace_id)?;
     let rows = database::db_get_all_workspace_windows(&workspace_id, &db)?;
 
-    let previously_open: Vec<String> = if close_current {
+    // "Abrir acá" (Inicio) cierra solo la ventana desde la que se pidió; `close_current`
+    // (la CLI) cierra todas las que había.
+    let previously_open: Vec<String> = if let Some(label) = close_label {
+        vec![label]
+    } else if close_current {
         app.webview_windows().into_keys().collect()
     } else {
         Vec::new()
@@ -177,19 +232,24 @@ pub async fn open_workspace(
 
     restore_windows(&app, rows, false)?;
 
-    for label in previously_open {
-        if let Some(win) = app.get_webview_window(&label) {
-            let _ = super::close_guard::close_now(&win);
-        }
-    }
-
     // Si el workspace no tenía filas (0 ventanas guardadas) o todas sus filas eran
     // filas vacías que `restore_windows` se saltó, no quedó ninguna ventana viva
     // para este workspace pese a haberlo "abierto" — se le abre una en blanco en vez de
     // dejar al usuario sin nada visible.
-    let live_now = database::db_get_workspace_windows(workspace_id.clone(), app.state::<DbConnection>())?;
-    if live_now.is_empty() {
+    //
+    // ANTES de cerrar las anteriores: al revés, si no se había podido crear ninguna, "Abrir
+    // aquí" cerraba la única ventana que había, la app se quedaba sin ventanas y se cerraba.
+    if !has_live_window(&app, &workspace_id)? {
         spawn_blank_window(&app, &db, &workspace_id)?;
+    }
+
+    // Y se cierran solo si de verdad quedó una ventana del workspace nuevo a la vista.
+    if has_live_window(&app, &workspace_id)? {
+        for label in previously_open {
+            if let Some(win) = app.get_webview_window(&label) {
+                let _ = super::close_guard::close_now(&win);
+            }
+        }
     }
 
     let _ = app.emit("cc-workspace-changed", ());
@@ -202,34 +262,62 @@ pub async fn open_workspace(
 /// reseteado. Si el usuario quiere conservar lo que había, primero debe usar
 /// "Guardar workspace" (que mueve esas ventanas a un workspace con id propio antes
 /// de que esto las descarte).
+///
+/// La ventana nueva se crea ANTES de cerrar las viejas. Al revés, si la vieja terminaba de
+/// destruirse antes de que la nueva existiera, la app se quedaba un instante sin ventanas,
+/// Tauri pedía salir y `ExitRequested` (que solo frena con alguna ventana viva) la dejaba
+/// cerrarse. Con dos clicks seguidos en "Nuevo workspace" pasaba casi siempre.
 #[tauri::command]
 pub async fn reset_default_workspace(app: tauri::AppHandle) -> Result<(), String> {
+    // Un segundo pedido mientras el primero sigue no es "otro workspace nuevo": es el mismo
+    // click repetido. Se ignora, en vez de cerrar a medio crear la ventana del primero.
+    let Some(_busy) = ResetGuard::take() else {
+        return Ok(());
+    };
     let default_id = database::DEFAULT_WORKSPACE_ID;
 
     let open_rows =
         database::db_get_workspace_windows(default_id.to_string(), app.state::<DbConnection>())?;
-    for w in &open_rows {
-        if let Some(win) = app.get_webview_window(&w.label) {
-            let _ = super::close_guard::close_now(&win);
-        }
-    }
 
     let db = app.state::<DbConnection>();
     database::delete_workspace_windows(&db, default_id)?;
     database::touch_workspace_now(&db, default_id)?;
 
     let label = database::fresh_window_label();
-    tauri::WebviewWindowBuilder::new(&app, &label, tauri::WebviewUrl::App("/".into()))
-        .title(&label)
+    window_builder(&app, &label)
         .inner_size(900.0, 650.0)
-        .min_inner_size(MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT)
-        .decorations(false)
-        .transparent(true)
         .build()
         .map_err(|e| e.to_string())?;
 
+    for w in open_rows.iter().filter(|w| w.label != label) {
+        if let Some(win) = app.get_webview_window(&w.label) {
+            let _ = super::close_guard::close_now(&win);
+        }
+    }
+
     let _ = app.emit("cc-workspace-changed", ());
     Ok(())
+}
+
+/// Hay un `reset_default_workspace` en curso. Se suelta solo al terminar, salga bien o mal.
+static RESETTING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+struct ResetGuard;
+
+impl ResetGuard {
+    fn take() -> Option<Self> {
+        use std::sync::atomic::Ordering;
+        RESETTING
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .ok()
+            .map(|_| ResetGuard)
+    }
+}
+
+impl Drop for ResetGuard {
+    fn drop(&mut self) {
+        RESETTING.store(false, std::sync::atomic::Ordering::Release);
+    }
 }
 
 /// Cierra la app entera ignorando el guardián de `ExitRequested` (llamado tras
@@ -275,36 +363,61 @@ pub async fn close_and_forget_window(app: tauri::AppHandle, label: String) -> Re
     Ok(())
 }
 
+/// Si el workspace tiene alguna ventana nativa viva en este proceso (no solo `is_open` en la
+/// base, que puede haber quedado viejo).
+fn has_live_window(app: &AppHandle, workspace_id: &str) -> Result<bool, String> {
+    let rows = database::db_get_workspace_windows(workspace_id.to_string(), app.state::<DbConnection>())?;
+    Ok(rows.iter().any(|row| app.get_webview_window(&row.label).is_some()))
+}
+
+/// Trae una ventana al frente.
+///
+/// En GNOME con Wayland, `set_focus` no hace nada: el compositor no deja que una app se
+/// ponga adelante sola, a lo sumo avisa "está lista". Ahí se la esconde y se la vuelve a
+/// mostrar, que el compositor sí trata como una ventana nueva y la pone adelante.
+pub(crate) fn raise<R: tauri::Runtime>(win: &tauri::WebviewWindow<R>) {
+    let _ = win.unminimize();
+    if win.is_focused().unwrap_or(false) {
+        return;
+    }
+    if is_wayland() {
+        let _ = win.hide();
+        let _ = win.show();
+    }
+    let _ = win.set_focus();
+}
+
+fn is_wayland() -> bool {
+    cfg!(target_os = "linux")
+        && (std::env::var("XDG_SESSION_TYPE").is_ok_and(|v| v.eq_ignore_ascii_case("wayland"))
+            || std::env::var_os("WAYLAND_DISPLAY").is_some())
+}
+
 /// Trae al frente una ventana nativa ya abierta (des-minimiza + foco). Usado cuando el
 /// usuario intenta "abrir" un workspace que ya tiene ventanas vivas — en vez de crear
 /// ventanas duplicadas para el mismo workspace (el caos que reportó el usuario: dos
 /// juegos de ventanas para el mismo layout guardado), simplemente se enfoca la que ya
 /// existe.
+///
+/// Devuelve si la ventana existía: `false` es que no hay nada que enfocar, y quien llama
+/// tiene que abrirla en vez de dar el pedido por resuelto.
 #[tauri::command]
-pub fn focus_window(app: tauri::AppHandle, label: String) -> Result<(), String> {
-    if let Some(win) = app.get_webview_window(&label) {
-        let _ = win.unminimize();
-        win.set_focus().map_err(|e| e.to_string())?;
-    }
-    Ok(())
+pub async fn focus_window(app: tauri::AppHandle, label: String) -> Result<bool, String> {
+    let Some(win) = app.get_webview_window(&label) else { return Ok(false) };
+    raise(&win);
+    Ok(true)
 }
 
-/// Abre una nueva ventana nativa de Tauri.
+/// "Nueva ventana": una ventana en blanco más en el workspace dado, con su fila, así su
+/// autosave la guarda ahí y "Guardar workspace" o abrirlo después la incluyen.
+///
+/// `spawn_blank_window` avisa `cc-workspace-changed`: las ventanas que ya estaban se
+/// enteran de que el workspace tiene una más, y su botón de cerrar empieza a ofrecer
+/// "cerrar todo el workspace" sin esperar a un refresco.
 #[tauri::command]
-pub async fn open_new_window(app: tauri::AppHandle, label: String) -> Result<(), String> {
-    tauri::WebviewWindowBuilder::new(&app, &label, tauri::WebviewUrl::App("/".into()))
-        .title(&label)
-        .inner_size(900.0, 650.0)
-        .min_inner_size(MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT)
-        .decorations(false)
-        .transparent(true)
-        .build()
-        .map_err(|e| e.to_string())?;
-    // Las ventanas que ya estaban abiertas tienen que enterarse de que el workspace pasó a
-    // tener una ventana más: es lo que hace que su botón de cerrar empiece a ofrecer
-    // "cerrar todo el workspace" sin esperar a un refresco posterior.
-    let _ = app.emit("cc-workspace-changed", ());
-    Ok(())
+pub async fn open_new_window(app: tauri::AppHandle, workspace_id: String) -> Result<(), String> {
+    let db = app.state::<DbConnection>();
+    spawn_blank_window(&app, &db, &workspace_id)
 }
 
 /// Emite un evento a todas las ventanas abiertas (estado compartido entre ventanas).
@@ -320,8 +433,21 @@ pub async fn broadcast_event(
 /// Retorna el directorio home del usuario.
 /// Necesario porque `process.env.HOME` no existe en el contexto browser de Tauri.
 #[tauri::command]
-pub fn get_home_dir() -> Result<String, String> {
+pub async fn get_home_dir() -> Result<String, String> {
     dirs::home_dir()
         .map(|p| p.to_string_lossy().to_string())
         .ok_or_else(|| "Cannot determine home directory".to_string())
+}
+
+#[cfg(test)]
+mod test {
+    use super::ResetGuard;
+
+    #[test]
+    fn un_segundo_reset_se_ignora_mientras_el_primero_sigue() {
+        let first = ResetGuard::take().expect("el primero arranca");
+        assert!(ResetGuard::take().is_none(), "el click repetido no arranca otro");
+        drop(first);
+        assert!(ResetGuard::take().is_some(), "terminado el primero, se puede volver a pedir");
+    }
 }

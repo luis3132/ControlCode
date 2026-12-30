@@ -5,6 +5,10 @@ import { useTranslation } from "react-i18next";
 import { Button, AddIcon, CloseIcon } from "neogestify-ui-components";
 
 import { GlobeIcon, SplitDownIcon, SplitRightIcon } from "@/app/icons";
+import { CanvasChrome } from "@/features/canvas/CanvasChrome";
+import { CanvasView } from "@/features/canvas/CanvasView";
+import { useCanvasLayer } from "@/features/canvas/placements";
+import { useCanvasStore } from "@/features/canvas/store";
 import { TerminalPanel } from "@/features/terminal/TerminalPanel";
 import { GroupTabStrip } from "@/features/tabs/GroupTabStrip";
 import {
@@ -13,8 +17,10 @@ import {
 import { allGroups, type GroupNode, type LayoutNode, type SplitNode } from "@/features/tabs/layout/layoutTree";
 import { useTabsStore } from "@/features/tabs/store";
 import { openNewAgentWizard } from "@/features/tabs/tabActions";
+import { STRIP_BG } from "@/features/tabs/tabStyle";
 import { useViewTabsStore } from "@/features/tabs/viewStore";
 import { ViewTabsHost } from "@/features/tabs/ViewTabsHost";
+import { comparablePath } from "@/features/tabs/viewTabs";
 
 /**
  * El área de tabs, dividida en grupos como los editores de VS Code.
@@ -31,10 +37,39 @@ import { ViewTabsHost } from "@/features/tabs/ViewTabsHost";
  * Por eso la capa del árbol va ARRIBA y no deja pasar el puntero salvo en sus partes
  * (tiras, divisores, grupos vacíos): los huecos son transparentes a los clicks, que llegan
  * a la terminal o al navegador de abajo.
+ *
+ * ## O un canvas
+ *
+ * Un workspace puede mostrarse como canvas (ver `features/canvas`): el árbol se va, y en su
+ * lugar el canvas dice dónde va cada terminal y cada navegador, en sus coordenadas. Las dos
+ * capas siguen siendo las mismas —por eso la capa que las contiene se dibuja SIEMPRE, en
+ * los dos modos: cambiarla de lugar en el árbol de React remontaría todas las terminales—
+ * y en modo canvas lleva la traslación y el zoom de la vista.
  */
 export function EditorArea() {
   const layout = useWorkspaceLayout();
   const containerRef = useRef<HTMLDivElement>(null);
+  const layerRef = useRef<HTMLDivElement>(null);
+  const activeCwd = useTabsStore((s) => s.tabs.find((t) => t.id === s.activeTabId)?.cwd ?? null);
+  const canvasOn = useCanvasStore((s) => (activeCwd ? !!s.canvasMode[comparablePath(activeCwd)] : false));
+  const canvasLive = useCanvasLayer((s) => s.workspace !== null && activeCwd !== null && s.workspace === comparablePath(activeCwd));
+
+  // La capa sigue al viewport sin pasar por React: un paneo cambia una sola propiedad.
+  useLayoutEffect(() => {
+    const layer = layerRef.current;
+    if (!layer) return;
+    if (!canvasLive) {
+      layer.style.transform = "";
+      return;
+    }
+    const apply = ({ x, y, zoom }: { x: number; y: number; zoom: number }) => {
+      layer.style.transform = `translate(${x}px, ${y}px) scale(${zoom})`;
+    };
+    apply(useCanvasLayer.getState().viewport);
+    return useCanvasLayer.subscribe((state, prev) => {
+      if (state.viewport !== prev.viewport) apply(state.viewport);
+    });
+  }, [canvasLive]);
   const groups = layout ? allGroups(layout.root) : [];
   const groupIds = groups.map((g) => g.id).join("|");
 
@@ -71,18 +106,28 @@ export function EditorArea() {
   }, [groupIds, measure]);
 
   return (
-    <div ref={containerRef} data-editor-area className="absolute inset-0">
-      {/* TerminalPanel siempre montado para preservar PTYs */}
-      <TerminalPanel />
-      {/* Archivos, diffs y navegadores: tabs que se dibujan encima de las terminales. */}
-      <ViewTabsHost />
-      <div className="absolute inset-0 pointer-events-none" style={{ zIndex: 10 }}>
-        {layout ? (
-          <NodeView node={layout.root} focused={layout.focused} divided={groups.length > 1} />
-        ) : (
-          <div data-slot="" className="h-full" />
-        )}
+    <div ref={containerRef} data-editor-area className={`absolute inset-0 ${canvasOn ? "overflow-hidden" : ""}`}>
+      {canvasOn && activeCwd && <CanvasView cwd={activeCwd} />}
+      <div
+        ref={layerRef}
+        className="absolute inset-0"
+        style={canvasLive ? { zIndex: 1, transformOrigin: "0 0", pointerEvents: "none" } : undefined}
+      >
+        {/* TerminalPanel siempre montado para preservar PTYs */}
+        <TerminalPanel />
+        {/* Archivos, diffs y navegadores: tabs que se dibujan encima de las terminales. */}
+        <ViewTabsHost />
       </div>
+      {!canvasOn && (
+        <div className="absolute inset-0 pointer-events-none" style={{ zIndex: 10 }}>
+          {layout ? (
+            <NodeView node={layout.root} focused={layout.focused} divided={groups.length > 1} />
+          ) : (
+            <div data-slot="" className="h-full" />
+          )}
+        </div>
+      )}
+      {canvasOn && activeCwd && <CanvasChrome cwd={activeCwd} />}
       <TabDragOverlay />
     </div>
   );
@@ -176,7 +221,7 @@ function Sash({ split, index, containerRef }: {
         onPointerDown={onPointerDown}
         onDoubleClick={onDoubleClick}
         className={`absolute pointer-events-auto z-10 transition-colors duration-150 delay-75
-          ${dragging ? "bg-blue-500/70" : "hover:bg-blue-500/50"}`}
+          ${dragging ? "bg-accent-500/70" : "hover:bg-accent-500/50"}`}
         style={row ? { top: 0, bottom: 0, left: -3, width: 7, cursor } : { left: 0, right: 0, top: -3, height: 7, cursor }}
       />
       {/* Mientras se arrastra, una capa encima de todo: sin ella, pasar sobre el navegador de
@@ -203,12 +248,11 @@ function GroupView({ group, focused, divided }: { group: GroupNode; focused: boo
       {divided && (
         <div
           data-tab-strip={group.id}
-          className="cc-scroll-x pointer-events-auto flex items-stretch h-10 shrink-0
-            bg-gray-100 dark:bg-gray-900 border-b border-gray-200 dark:border-gray-800"
+          className={`cc-scroll-x pointer-events-auto flex items-stretch h-9 shrink-0 pl-1 ${STRIP_BG}`}
         >
           <GroupTabStrip items={group.items} active={group.active} groupFocused={focused} draggable />
           <div className="flex-1" />
-          <div data-strip-actions className="sticky right-0 flex items-center gap-0.5 px-1.5 shrink-0 bg-gray-100 dark:bg-gray-900">
+          <div data-strip-actions className={`sticky right-0 flex items-center gap-0.5 px-1.5 shrink-0 ${STRIP_BG}`}>
             <GroupButton label={t("tabs.split.right")} onClick={() => splitGroup(group.id, "right", group.active)}>
               <SplitRightIcon className="w-3.5 h-3.5" />
             </GroupButton>
@@ -224,7 +268,7 @@ function GroupView({ group, focused, divided }: { group: GroupNode; focused: boo
       <div data-slot={group.id} className="relative flex-1 min-h-0">
         {empty && (
           <div className="absolute inset-0 pointer-events-auto flex flex-col items-center justify-center gap-4 px-6 text-center
-            bg-gray-50 dark:bg-[#0d1117]">
+            bg-gray-50 dark:bg-surface">
             <p className="text-sm text-gray-500 dark:text-white/40">{t("tabs.group.empty")}</p>
             <div className="flex flex-wrap items-center justify-center gap-2">
               <EmptyAction
@@ -298,14 +342,16 @@ function TabDragOverlay() {
     <div style={{ position: "fixed", inset: 0, zIndex: 2147483000, pointerEvents: "none", cursor: "grabbing" }}>
       {target?.kind === "zone" && (
         <div
-          className="rounded-md border-2 border-blue-500/70 bg-blue-500/15 transition-all duration-100"
+          data-over-page
+          className="rounded-md border-2 border-accent-500/70 bg-accent-500/15 transition-all duration-100"
           style={{ position: "fixed", left: target.rect.left, top: target.rect.top, width: target.rect.width, height: target.rect.height }}
         />
       )}
       {target?.kind === "strip" && (
-        <div className="bg-blue-500" style={{ position: "fixed", left: target.lineX - 1, top: target.top + 6, width: 2, height: target.height - 12 }} />
+        <div className="bg-accent-500" style={{ position: "fixed", left: target.lineX - 1, top: target.top + 6, width: 2, height: target.height - 12 }} />
       )}
       <div
+        data-over-page
         className="max-w-56 truncate px-2.5 py-1 rounded-md text-xs shadow-lg bg-gray-900 text-white dark:bg-white dark:text-gray-900"
         style={{ position: "fixed", left: drag.x + 14, top: drag.y + 14 }}
       >

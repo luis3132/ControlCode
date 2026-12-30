@@ -1,0 +1,28 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <link rel="stylesheet" href="/_/base.css" />
+    <style>
+      form { display: flex; gap: 8px; margin-bottom: 12px; }
+      form input { flex: 1; }
+      ul { list-style: none; margin: 0; padding: 0; }
+      li { display: flex; gap: 8px; align-items: baseline; padding: 6px 0; border-bottom: 1px solid var(--cc-border, #333); }
+      li span.text { flex: 1; white-space: pre-wrap; }
+      li.new { animation: flash 1.2s ease-out; }
+      @keyframes flash { from { background: color-mix(in srgb, var(--cc-accent, #4c9aff) 25%, transparent); } }
+      .by { font-size: 11px; }
+    </style>
+  </head>
+  <body>
+    <h1>Notes</h1>
+    <p class="muted" id="where"></p>
+    <form id="add">
+      <input id="text" placeholder="Write a note…" autocomplete="off" />
+      <button class="primary">Add</button>
+    </form>
+    <ul id="list"></ul>
+    <p class="muted" id="empty" hidden>No notes yet. Ask an agent to add one with the add_note tool.</p>
+    <script src="main.js"></script>
+  </body>
+</html>

@@ -91,7 +91,7 @@ pub struct RosterAccount {
 
 // ── Los parsers ─────────────────────────────────────────────────
 
-/// Un modelo tal como lo lista `opencode models --verbose`.
+/// Un modelo tal como lo lista OpenCode.
 #[derive(Debug, Clone, PartialEq)]
 pub struct OpencodeModel {
     /// `proveedor/modelo`, lo que recibe `opencode run -m`.
@@ -155,6 +155,34 @@ fn opencode_model(id: &str, body: &str) -> OpencodeModel {
         cost_out: get("/cost/output").and_then(|c| c.as_f64()),
         context,
     }
+}
+
+/// Los modelos de OpenCode 2: la lista de `opencode models` con los datos que da
+/// `opencode api get /api/model`.
+///
+/// La 2 le sacó `--verbose` a `models` (verificado con la 2.6.7). La lista manda: un modelo
+/// que no esté en el JSON, o un JSON ilegible, deja modelos sin precio ni capacidades.
+pub fn parse_opencode_2_models(list: &str, api: &str) -> Vec<OpencodeModel> {
+    let root = serde_json::from_str::<serde_json::Value>(api).unwrap_or_default();
+    let mut details: HashMap<String, &serde_json::Value> = HashMap::new();
+    for m in root["data"].as_array().into_iter().flatten() {
+        if let (Some(provider), Some(id)) = (m["providerID"].as_str(), m["id"].as_str()) {
+            details.insert(format!("{provider}/{id}"), m);
+        }
+    }
+
+    let mut models = parse_opencode_models(list);
+    for model in &mut models {
+        let Some(m) = details.get(&model.id) else { continue };
+        // Un precio por tramo de contexto: el que no tiene tramo es el base.
+        let cost = m["cost"].as_array().and_then(|c| c.iter().find(|c| c.get("tier").is_none()));
+        model.name = m["name"].as_str().map(str::to_string);
+        model.toolcall = m["capabilities"]["tools"].as_bool();
+        model.cost_in = cost.and_then(|c| c["input"].as_f64());
+        model.cost_out = cost.and_then(|c| c["output"].as_f64());
+        model.context = m["limit"]["context"].as_u64().filter(|c| *c > 0);
+    }
+    models
 }
 
 /// Los nombres de la tabla de `ollama list` (`NAME  ID  SIZE  MODIFIED`).
@@ -240,9 +268,17 @@ fn probe() -> Probed {
                 })
                 .collect(),
             ModelSource::OpencodeModels if present => {
-                let listed = run(def.command, &["models", "--verbose"])
-                    .map(|out| parse_opencode_models(&out))
-                    .unwrap_or_default();
+                let listed = if crate::agents::opencode_uses_service() {
+                    // En este orden: `models` espera a que el servicio cargue los
+                    // proveedores, y la API contesta una lista vacía si todavía no están.
+                    let list = run(def.command, &["models"]).unwrap_or_default();
+                    let api = run(def.command, &["api", "get", "/api/model"]).unwrap_or_default();
+                    parse_opencode_2_models(&list, &api)
+                } else {
+                    run(def.command, &["models", "--verbose"])
+                        .map(|out| parse_opencode_models(&out))
+                        .unwrap_or_default()
+                };
                 let ollama = run("ollama", &["list"]).map(|out| parse_ollama_list(&out));
                 opencode_roster_models(&listed, ollama.as_deref())
             }

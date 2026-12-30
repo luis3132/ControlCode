@@ -56,6 +56,8 @@ pub struct ProfileDef {
     /// Ruta de claves dentro de ese JSON hasta el identificador de la cuenta. Vacío = esa
     /// TUI no expone quién está logueado y solo se puede saber SI lo está.
     pub label_path: &'static [&'static str],
+    /// Base SQLite (relativa al perfil) con las credenciales, si la TUI las guarda en una.
+    pub credentials_db: Option<&'static str>,
 }
 
 /// Cómo recibe una TUI el servidor MCP que le enchufa la app (el navegador y la
@@ -76,9 +78,22 @@ pub enum McpStyle {
     /// que se **fusiona** con la del usuario en vez de reemplazarla —verificado con
     /// `opencode debug config`: sobreviven su modelo, sus proveedores y sus otros MCP—, y
     /// las tools le llegan con el nombre del servidor de prefijo:
-    /// `controlcode_browser_click`. (OpenCode.)
+    /// `controlcode_browser_click`. Desde la 2 hace falta además `--standalone` (ver
+    /// [`crate::agents::opencode_launch_args`]). (OpenCode.)
     OpencodeConfig,
-    /// Todavía no se verificó cómo enchufárselo. La tab arranca igual, sin las tools.
+    /// `-c clave=valor` sobre su `config.toml` (`mcp_servers.controlcode.*`), que pisa
+    /// solo esas claves para este lanzamiento: el config del usuario queda como está. La
+    /// aprobación va por tool (`default_tools_approval_mode` y `tools.<tool>.approval_mode`).
+    /// Verificado con `codex mcp get --json` (0.160). (Codex.)
+    CodexConfig,
+    /// Un archivo de settings por tab, pasado con `GEMINI_CLI_SYSTEM_SETTINGS_PATH`: se
+    /// fusiona con los del usuario (verificado con `gemini mcp list` 0.59: aparecen sus
+    /// servidores y el nuestro), y las tools que se aprueban solas van en un `--policy`.
+    /// Las tools le llegan como `mcp_controlcode_browser_click`. (Gemini CLI.)
+    GeminiSettings,
+    /// Todavía no se verificó cómo enchufárselo, o no tiene cómo recibirlo por lanzamiento
+    /// (Kimi Code solo lo lee de su `mcp.json` global o del proyecto). La tab arranca
+    /// igual, sin las tools.
     None,
 }
 
@@ -100,8 +115,8 @@ pub struct ModelAlias {
 pub enum ModelSource {
     /// Una lista fija de alias.
     Aliases(&'static [ModelAlias]),
-    /// Se le pregunta al binario con `opencode models --verbose`, que trae proveedor,
-    /// precio, contexto y si el modelo puede usar herramientas.
+    /// Se le pregunta al binario (`opencode models --verbose`, o `opencode api` desde la
+    /// 2), que dice proveedor, precio, contexto y si el modelo puede usar herramientas.
     OpencodeModels,
     /// No se sabe listarlos.
     Unknown,
@@ -164,6 +179,7 @@ pub const AGENTS: &[AgentDef] = &[
             // Existe desde el primer arranque, así que su MERA existencia no prueba
             // login; `oauthAccount.emailAddress` sí, y de paso es lo que se muestra.
             label_path: &["oauthAccount", "emailAddress"],
+            credentials_db: None,
         }),
         resume: Some("--resume {session}"),
         sessions: SessionSource::ClaudeProjects,
@@ -180,7 +196,7 @@ pub const AGENTS: &[AgentDef] = &[
         resume: Some("--resume {session}"),
         sessions: SessionSource::GeminiTmp,
         models: ModelSource::Unknown,
-        mcp: McpStyle::None,
+        mcp: McpStyle::GeminiSettings,
     },
     AgentDef {
         id: "codex",
@@ -194,11 +210,12 @@ pub const AGENTS: &[AgentDef] = &[
             login_command: "codex login",
             marker: "auth.json",
             label_path: &[],
+            credentials_db: None,
         }),
         resume: Some("resume {session}"),
         sessions: SessionSource::CodexRollouts,
         models: ModelSource::Unknown,
-        mcp: McpStyle::None,
+        mcp: McpStyle::CodexConfig,
     },
     AgentDef {
         id: "opencode",
@@ -216,6 +233,8 @@ pub const AGENTS: &[AgentDef] = &[
             login_command: "opencode auth login",
             marker: "opencode/auth.json",
             label_path: &[],
+            // La 2 ya no escribe `auth.json`: las pasa a la tabla `credential`.
+            credentials_db: Some("opencode/opencode.db"),
         }),
         resume: Some("--session {session}"),
         sessions: SessionSource::ProcessQuery,
@@ -285,6 +304,10 @@ pub struct AgentRegistryEntry {
     pub id: String,
     pub label: String,
     pub command: String,
+    /// Los alias de modelo que acepta, si se le conocen. Van acá y no en una tabla del
+    /// frontend porque es lo mismo que mira el ruteo de la flota (`runs::roster`): una
+    /// sola lista, un solo lugar donde agregar cuando sale un modelo nuevo.
+    pub models: Vec<RegistryModel>,
     pub skills_dir: Option<String>,
     pub resume: Option<String>,
     pub supports_accounts: bool,
@@ -293,6 +316,13 @@ pub struct AgentRegistryEntry {
     /// la tab arranca con el navegador, y saber con qué nombre tiene que mandar al agente
     /// a usar una tool (OpenCode las prefija con el nombre del servidor).
     pub mcp: McpStyle,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct RegistryModel {
+    pub id: String,
+    pub label: String,
 }
 
 /// El catálogo estático de TUIs de fábrica. Sin I/O: responde en el acto.
@@ -304,6 +334,15 @@ pub fn agent_registry() -> Vec<AgentRegistryEntry> {
             id: a.id.to_string(),
             label: a.label.to_string(),
             command: a.command.to_string(),
+            models: match a.models {
+                ModelSource::Aliases(aliases) => aliases
+                    .iter()
+                    .map(|m| RegistryModel { id: m.id.to_string(), label: m.label.to_string() })
+                    .collect(),
+                // Los de opencode se sondean (son 89 y cambian): no son parte del catálogo
+                // estático. Ver `runs::roster`.
+                _ => Vec::new(),
+            },
             skills_dir: a.skills_dir.map(str::to_string),
             resume: a.resume.map(str::to_string),
             supports_accounts: a.profile.is_some(),

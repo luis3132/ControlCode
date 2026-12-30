@@ -26,6 +26,15 @@ describe("abrir lo que ya está abierto", () => {
   it("navegadores puede haber varios", () => {
     expect(findExisting([browser("b", "/p")], { kind: "browser", cwd: "/p", url: "" })).toBeUndefined();
   });
+
+  it("los dispositivos, uno de cada tipo por workspace", () => {
+    const views: ViewTab[] = [
+      { kind: "android", id: "a", cwd: "/p", title: "" },
+      { kind: "ios", id: "i", cwd: "/p", title: "", udid: "X" },
+    ];
+    expect(findExisting(views, { kind: "ios", cwd: "/p" })?.id).toBe("i");
+    expect(findExisting(views, { kind: "ios", cwd: "/otro" })).toBeUndefined();
+  });
 });
 
 describe("cerrar", () => {

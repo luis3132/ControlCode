@@ -119,7 +119,7 @@ pub fn handle(app: &AppHandle, from: &str, method: &str, p: &Value) -> Result<Va
                 "name": name,
                 "version": env!("CARGO_PKG_VERSION"),
                 "tabs": tabs(app)?,
-                "approvals": crate::runs::run_pending_approvals(),
+                "approvals": crate::runs::broker::pending(),
                 "asks": asks::list(),
             }))
         }

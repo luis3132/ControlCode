@@ -2,6 +2,8 @@ import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button, Kbd } from "neogestify-ui-components";
 
+import { diffLines, withContext } from "@/shared/lineDiff";
+
 import type { PendingApproval } from "./types";
 
 /**
@@ -26,14 +28,14 @@ export function buildPreview(tool: string, input: Record<string, unknown>): Prev
   const str = (k: string) => (typeof input[k] === "string" ? (input[k] as string) : undefined);
 
   if (tool === "Edit" || tool === "NotebookEdit") {
-    const before = str("old_string") ?? "";
-    const after = str("new_string") ?? "";
+    // Solo lo que cambia, con una línea igual de cada lado para ubicarse: lo que queda
+    // igual no se pinta (issue #23), y en una tarjeta chica ni se muestra.
+    const rows = withContext(diffLines(str("old_string") ?? "", str("new_string") ?? ""), 1);
     return {
       title: `${tool}(${shortPath(str("file_path"))})`,
-      diff: [
-        ...lines(before).map((text) => ({ sign: "-" as const, text })),
-        ...lines(after).map((text) => ({ sign: "+" as const, text })),
-      ].slice(0, MAX_DIFF_LINES),
+      diff: rows
+        .map((r) => (r.sign === "gap" ? { sign: " " as const, text: "⋯" } : { sign: r.sign, text: r.text }))
+        .slice(0, MAX_DIFF_LINES),
     };
   }
 
@@ -73,11 +75,14 @@ function shortPath(path?: string): string {
  * muestra la regla tal cual se va a guardar, no una descripción de ella — lo que se
  * recuerda es exactamente lo que se ve.
  */
-export function PermissionCard({ approval, onDecide, focused }: {
+export function PermissionCard({ approval, onDecide, focused, hidePreview = false }: {
   approval: PendingApproval;
   onDecide: (allow: boolean, remember: boolean) => void;
   /** Solo la tarjeta enfocada responde al teclado: con varias, `y` sería ambiguo. */
   focused: boolean;
+  /** Sin el diff ni el comando: en el chat la tarjeta va adentro de la herramienta, que
+   *  ya los muestra. */
+  hidePreview?: boolean;
 }) {
   const { t } = useTranslation();
   const [busy, setBusy] = useState(false);
@@ -119,11 +124,13 @@ export function PermissionCard({ approval, onDecide, focused }: {
       bg-amber-50 dark:bg-amber-500/8
       border border-amber-300/70 dark:border-amber-500/25">
 
-      <span className="truncate font-mono text-[10.5px] text-amber-800 dark:text-amber-300/90">
-        {preview.title}
-      </span>
+      {!hidePreview && (
+        <span className="truncate font-mono text-[10.5px] text-amber-800 dark:text-amber-300/90">
+          {preview.title}
+        </span>
+      )}
 
-      {preview.diff.length > 0 && (
+      {!hidePreview && preview.diff.length > 0 && (
         <div className="flex flex-col rounded overflow-hidden bg-white/60 dark:bg-black/25">
           {preview.diff.map((line, i) => (
             <span
@@ -146,7 +153,7 @@ export function PermissionCard({ approval, onDecide, focused }: {
         </div>
       )}
 
-      {preview.literal && (
+      {!hidePreview && preview.literal && (
         <span className="line-clamp-3 px-1.5 py-1 rounded font-mono text-[10px] leading-relaxed
           bg-white/60 dark:bg-black/25 text-gray-700 dark:text-white/65">
           {preview.literal}

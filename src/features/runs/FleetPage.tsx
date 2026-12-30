@@ -33,7 +33,6 @@ export function FleetPage() {
 
   const allTasks = useRunsStore((s) => s.tasks);
   const runs = useRunsStore((s) => s.runs);
-  const activity = useRunsStore((s) => s.activity);
   const startTask = useRunsStore((s) => s.startTask);
   const startOrchestration = useRunsStore((s) => s.startOrchestration);
   const cancelRun = useRunsStore((s) => s.cancelRun);
@@ -133,7 +132,8 @@ export function FleetPage() {
   // algo concreto y no sobre una lista.
   const byTask = useMemo(() => {
     const map = new Map<string, PendingApproval>();
-    for (const a of approvals) if (!map.has(a.taskId)) map.set(a.taskId, a);
+    // Los de las tabs en modo HTML se contestan en su chat.
+    for (const a of approvals) if (a.taskId !== null && !map.has(a.taskId)) map.set(a.taskId, a);
     return map;
   }, [approvals]);
   const blocked = useMemo(() => new Set(byTask.keys()), [byTask]);
@@ -168,7 +168,7 @@ export function FleetPage() {
               className={`cc-t flex items-center gap-1.5 px-2 h-6 rounded-full text-[10.5px]
                 disabled:opacity-30
                 ${group === g
-                  ? "bg-blue-500/15 text-blue-700 dark:text-blue-300"
+                  ? "bg-accent-500/15 text-accent-700 dark:text-accent-300"
                   : "text-gray-500 dark:text-white/45 hover:bg-gray-200 dark:hover:bg-white/8"}`}
             >
               {t(`fleet.group.${g}`)}
@@ -260,7 +260,6 @@ export function FleetPage() {
               <AgentCard
                 key={task.id}
                 task={task}
-                activity={activity[task.id] ?? []}
                 waiting={task.status === "pending" ? waitingOn(task, allTasks) : undefined}
                 approval={byTask.get(task.id)}
                 focused={task.id === focusedId}

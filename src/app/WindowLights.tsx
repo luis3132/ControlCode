@@ -1,8 +1,9 @@
-import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 
 import { closeWindowWithSave } from "@/app/closeWithSave";
+import { useWindowMode } from "@/app/useWindowMode";
+import { IS_MAC } from "@/shared/platform";
 
 /** Rojo, ámbar y verde, en el orden de macOS. */
 const LIGHTS = [
@@ -11,8 +12,14 @@ const LIGHTS = [
   { key: "maximize", color: "#28c840" },
 ] as const;
 
+/** Lo que ocupan los tres botones de macOS, de borde a borde. */
+const MAC_LIGHTS_WIDTH = 60;
+
 /**
  * Cerrar / minimizar / maximizar.
+ *
+ * En macOS los botones son los del sistema (ver `window_builder` en Rust) y acá solo se les
+ * deja el hueco. A pantalla completa macOS los esconde, y el hueco se va con ellos.
  *
  * Los estilos van INLINE y no en clases: el `reset` de Tailwind le pone
  * `background-color: transparent` a todo `<button>`, y cualquier hoja que se cuele
@@ -25,15 +32,7 @@ const LIGHTS = [
 export function WindowLights() {
   const { t } = useTranslation();
   const win = getCurrentWindow();
-  const [isMaximized, setIsMaximized] = useState(false);
-
-  useEffect(() => {
-    win.isMaximized().then(setIsMaximized).catch(() => {});
-    const unlisten = win.onResized(() => {
-      win.isMaximized().then(setIsMaximized).catch(() => {});
-    });
-    return () => { unlisten.then((fn) => fn()).catch(() => {}); };
-  }, [win]);
+  const { maximized, fullscreen } = useWindowMode();
 
   const act = (key: (typeof LIGHTS)[number]["key"]) => {
     // Cerrar guarda todo antes (con la alerta de progreso) y después cierra por el camino
@@ -46,7 +45,11 @@ export function WindowLights() {
   const label = (key: string) =>
     key === "close" ? t("window.close")
       : key === "minimize" ? t("window.minimize")
-        : isMaximized ? t("window.restore") : t("window.maximize");
+        : maximized ? t("window.restore") : t("window.maximize");
+
+  if (IS_MAC) {
+    return fullscreen ? null : <div className="shrink-0" style={{ width: MAC_LIGHTS_WIDTH }} data-tauri-drag-region />;
+  }
 
   return (
     <div

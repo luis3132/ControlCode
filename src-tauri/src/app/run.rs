@@ -8,9 +8,8 @@ use crate::database::DbConnection;
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let db_conn = crate::database::init_db().expect("Failed to initialize SQLite database");
-    // Antes de construir Tauri, porque WebKitGTK decide cómo componer al inicializarse; y
-    // antes del hilo de señales, porque toca el entorno del proceso (ver `configure`).
-    super::rendering::configure(&db_conn);
+    // Antes de construir Tauri, porque GTK lee la variable al inicializarse; y antes del
+    // hilo de señales, porque toca el entorno del proceso (ver `configure_scrollbars`).
     super::rendering::configure_scrollbars();
     // El PATH real del usuario, no el del escritorio: sin esto, en Ubuntu (y en macOS desde
     // el Dock) no se encontraban las TUIs instaladas en el home. Mismo requisito que el de
@@ -21,26 +20,75 @@ pub fn run() {
     crate::ipc::export_instance_env();
     super::signals::cleanup_on_signals();
 
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "macos")]
+    let builder = builder.on_menu_event(crate::mac::menu::on_event);
+    builder
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         // Copiar y pegar en la terminal (ver `terminalKeys.ts`): leer el portapapeles desde el
         // webview no es fiable en los tres motores, y en macOS pregunta cada vez.
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(crate::updates::plugin())
+        // La interfaz de las extensiones (ver `extensions::protocol`).
+        .register_asynchronous_uri_scheme_protocol(crate::extensions::protocol::SCHEME, crate::extensions::protocol::handle)
         .manage(db_conn)
         .invoke_handler(tauri::generate_handler![
+            crate::extensions::ui::ext_command,
+            crate::extensions::ui::ext_views,
+            crate::extensions::ui::ext_ui_call,
+            crate::extensions::ui::ext_ui_host,
+            crate::extensions::ui::ext_view_opened,
+            crate::lsp::ui::lsp_open,
+            crate::lsp::ui::lsp_change,
+            crate::lsp::ui::lsp_save,
+            crate::lsp::ui::lsp_close,
+            crate::lsp::ui::lsp_completion,
+            crate::lsp::ui::lsp_hover,
+            crate::lsp::ui::lsp_definition,
+            crate::lsp::ui::lsp_references,
+            crate::lsp::ui::lsp_format,
+            crate::lsp::ui::lsp_diagnostics,
+            crate::lsp::ui::lsp_servers,
+            crate::android::commands::android_status,
+            crate::android::commands::android_frame,
+            crate::android::commands::android_input,
+            crate::android::commands::android_select,
+            crate::android::commands::android_start_avd,
+            crate::android::commands::android_stream,
+            crate::ios::commands::ios_status,
+            crate::ios::commands::ios_mirror_status,
+            crate::ios::commands::ios_boot,
+            crate::ios::commands::ios_shutdown,
+            crate::ios::commands::ios_button,
+            crate::ios::commands::ios_rotate,
+            crate::ios::commands::ios_orientation,
+            crate::ios::commands::ios_screenshot,
+            crate::ios::commands::ios_select,
+            crate::ios::commands::ios_reset,
+            crate::ios::commands::ios_attach,
+            crate::ios::commands::ios_place,
+            crate::ios::commands::ios_detach,
+            crate::ios::commands::ios_mark,
             // Terminal embebida (PTY)
             crate::terminal::pty_create,
             crate::terminal::pty_attach,
+            crate::terminal::pty_output_totals,
+            // Subprocesos: los procesos largos que corren los agentes
+            crate::procs::procs_list,
+            crate::procs::procs_start,
+            crate::procs::procs_stop,
+            crate::procs::procs_restart,
+            crate::procs::procs_clear,
+            crate::procs::procs_usage,
             crate::terminal::pty_write,
             crate::terminal::pty_resize,
             crate::terminal::pty_kill,
             crate::terminal::pty_cwd,
             // Persistencia SQLite — workspaces (layouts guardados de ventanas/tabs)
-            crate::database::db_list_workspaces,
+            super::blocking::db_list_workspaces,
             crate::database::db_save_workspace,
-            crate::database::db_get_workspace_windows,
+            super::blocking::db_get_workspace_windows,
             crate::database::db_rename_workspace,
             crate::database::db_delete_workspace,
             crate::database::default_workspace_has_content,
@@ -50,6 +98,10 @@ pub fn run() {
             crate::database::list_workspace_snapshots,
             crate::database::take_workspace_snapshot,
             crate::database::forget_workspace_snapshot,
+            // Las páginas del canvas
+            crate::database::canvas_pages_load,
+            crate::database::canvas_page_save,
+            crate::database::canvas_page_delete,
             crate::database::find_open_tab_for_session,
             // Persistencia SQLite — ventanas y tabs
             crate::database::db_save_window_state,
@@ -68,20 +120,26 @@ pub fn run() {
             crate::window::reset_default_workspace,
             crate::window::confirm_exit_all,
             crate::window::close_window_saved,
+            crate::mac::mac_set_menu,
+            crate::desktop::system_notify,
+            crate::desktop::system_accent_color,
             // Explorador de archivos del workspace (panel derecho)
-            crate::explorer::explorer_read_dir,
-            crate::explorer::explorer_repo_info,
+            crate::explorer::commands::explorer_read_dir,
+            crate::explorer::commands::explorer_repo_info,
             crate::explorer::explorer_search,
-            crate::explorer::explorer_create_file,
-            crate::explorer::explorer_create_dir,
-            crate::explorer::explorer_rename,
-            crate::explorer::explorer_copy,
-            crate::explorer::explorer_move,
-            crate::explorer::explorer_trash,
+            crate::explorer::explorer_list_files,
+            crate::explorer::watch::explorer_watch,
+            crate::explorer::commands::explorer_create_file,
+            crate::explorer::commands::explorer_create_dir,
+            crate::explorer::commands::explorer_rename,
+            crate::explorer::commands::explorer_copy,
+            crate::explorer::commands::explorer_move,
+            crate::explorer::commands::explorer_trash,
             // Tabs de archivo
-            crate::explorer::explorer_read_file,
-            crate::explorer::explorer_write_file,
-            crate::explorer::explorer_file_stat,
+            crate::explorer::commands::explorer_read_file,
+            crate::explorer::commands::explorer_write_file,
+            crate::explorer::commands::explorer_write_bytes,
+            crate::explorer::commands::explorer_file_stat,
             // Control de versiones (panel derecho)
             crate::scm::scm_status,
             crate::scm::scm_init,
@@ -113,6 +171,8 @@ pub fn run() {
             crate::forge::forge_remove_account,
             crate::forge::forge_repos,
             crate::forge::forge_clone,
+            crate::forge::forge_owners,
+            crate::forge::forge_create_repo,
             crate::forge::forge_repo,
             crate::forge::forge_set_repo_account,
             crate::forge::forge_pulls,
@@ -139,6 +199,23 @@ pub fn run() {
             crate::updates::update_restart,
             crate::forge::forge_create_release,
             // Tabs de navegador (proxy con selector de elementos)
+            crate::pages::pages_supported,
+            crate::pages::pages_reset,
+            crate::pages::pages_open,
+            crate::pages::pages_place,
+            crate::pages::pages_navigate,
+            crate::pages::pages_history,
+            crate::pages::pages_stop,
+            crate::pages::pages_focus,
+            crate::pages::pages_post,
+            crate::pages::pages_devtools,
+            crate::pages::pages_find,
+            crate::pages::pages_watch,
+            crate::pages::pages_capture,
+            crate::pages::pages_cookies,
+            crate::pages::pages_delete_cookies,
+            crate::pages::pages_script,
+            crate::pages::pages_close,
             crate::preview::preview_resolve,
             crate::preview::preview_network,
             crate::preview::preview_set_recording,
@@ -160,6 +237,8 @@ pub fn run() {
             // Detección de agentes
             crate::agents::agent_registry,
             crate::agents::detect_agents,
+            crate::agents::agent_efforts,
+            crate::agents::agent_words,
             crate::agents::agent_search_path,
             // Agentes headless (consola de flota)
             crate::runs::run_list_tasks,
@@ -171,6 +250,7 @@ pub fn run() {
             crate::runs::run_discard_worktree,
             crate::runs::run_pending_approvals,
             crate::runs::run_decide_approval,
+            crate::runs::run_answer_question,
             crate::runs::run_list_rules,
             crate::runs::run_add_rule,
             crate::runs::run_delete_rule,
@@ -185,6 +265,7 @@ pub fn run() {
             crate::accounts::delete_agent_account,
             crate::accounts::agent_account_env,
             crate::accounts::system_accounts,
+            crate::accounts::codex_account_usage,
             crate::usage::agent_account_usage,
             crate::usage::claude_live_usage,
             // Comandos previos al lanzamiento del agente (entornos aislados)
@@ -206,7 +287,7 @@ pub fn run() {
             crate::remote::remote_remove_device,
             // Settings genéricos (key-value)
             crate::database::db_get_setting,
-            crate::database::db_set_setting,
+            super::blocking::db_set_setting,
             // Gestión de skills (symlinks globales)
             crate::skills::get_skills_dir,
             crate::skills::set_skills_dir,
@@ -214,19 +295,27 @@ pub fn run() {
             crate::skills::install_skill,
             crate::skills::create_skill,
             crate::skills::fork_skill,
-            crate::skills::list_skills,
+            super::blocking::list_skills,
             crate::skills::get_skill_detail,
             crate::skills::update_skill_content,
             crate::skills::delete_skill,
-            crate::skills::attach_skill,
-            crate::skills::detach_skill,
-            crate::skills::check_symlinks_health,
+            super::blocking::attach_skill,
+            super::blocking::detach_skill,
+            super::blocking::check_symlinks_health,
             crate::skills::sync_workspace_skills,
-            crate::skills::reconcile_tab_skills,
+            super::blocking::reconcile_tab_skills,
             crate::skills::check_session_skills,
             crate::skills::restore_session_skills,
             crate::ipc::bridge::cli_respond,
             crate::ipc::mcp::tab_browser_mcp,
+            crate::chat::commands::chat_send,
+            crate::chat::commands::chat_commands,
+            crate::chat::commands::chat_stop,
+            crate::chat::commands::chat_running,
+            crate::chat::commands::chat_transcript,
+            crate::chat::commands::chat_defaults,
+            crate::chat::commands::chat_session_settings,
+            crate::chat::models::chat_models,
             crate::runs::run_start_orchestration,
             crate::runs::run_cancel_run,
             crate::runs::run_list_facts,
@@ -303,8 +392,17 @@ pub fn run() {
             // una sola.
             tauri::WindowEvent::Destroyed => {
                 let _ = window.app_handle().emit("cc-workspace-changed", ());
+                // Su panel ya no va a pedir dejar de vigilar: se suelta acá.
+                crate::explorer::watch::forget_window(window.label());
+                // Ni las páginas de su navegador, que las cierren.
+                crate::pages::close_all(window.app_handle(), window.label());
+                // Sus terminales no van a pedir que las maten: se matan acá.
+                crate::terminal::kill_window_ptys_later(window.label().to_string());
+                // Ni a cerrar sus pantallas de iOS: un iPhone seguiría espejando para nadie.
+                crate::ios::commands::window_closed(window.app_handle(), window.label());
             }
             tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_) => {
+                crate::pages::window_moved();
                 let _ = window.emit("cc-window-bounds-changed", ());
             }
             _ => {}
@@ -315,6 +413,8 @@ pub fn run() {
             // workspace) — no todas las ventanas de todos los workspaces mezcladas.
             // Si nunca se creó/abrió un workspace nombrado, ese "más reciente" es
             // simplemente `default`, así que el comportamiento típico es el mismo.
+            crate::desktop::init(app.handle());
+
             let db = app.state::<DbConnection>();
 
             // Las cookies y el storage de cada sitio que se abre en el navegador de las tabs
@@ -343,11 +443,15 @@ pub fn run() {
             crate::ipc::mcp::sweep_configs(&db);
 
             let active_id = crate::database::db_get_last_active_workspace_id(&db)?;
-            let windows = crate::database::db_get_all_workspace_windows(&active_id, &db)?;
+            let mut windows = crate::database::db_get_all_workspace_windows(&active_id, &db)?;
+            crate::window::adopt_main(&db, &mut windows)?;
             crate::window::restore_windows(app.handle(), windows, true)?;
 
             // Servidor IPC de la CLI `controlcode` (Fase 8). Va después de restaurar las
             // ventanas: varios comandos necesitan que exista al menos una para responder.
+            // Los subprocesos se enteran de cuándo termina cada PTY, haya o no ventana.
+            crate::procs::init(app.handle());
+            crate::extensions::ui::init(app.handle());
             crate::ipc::start(app.handle().clone());
             // Control remoto desde el teléfono: si está activado, se conecta al relay.
             crate::remote::start(app.handle());
@@ -368,6 +472,11 @@ pub fn run() {
                 // `lazy_static` y Rust no corre destructores de estáticos al salir, así
                 // que el `Drop` que limpia cada grupo hay que dispararlo a mano.
                 crate::terminal::kill_all_sessions();
+                crate::runs::kill_all_tasks();
+                crate::chat::kill_all();
+                crate::ios::stop_all();
+                crate::extensions::stop_all();
+                crate::lsp::stop_all();
             }
             if let tauri::RunEvent::ExitRequested { api, .. } = event {
                 let windows = app_handle.webview_windows();

@@ -9,15 +9,15 @@
 //! cada agente. La capa de `orchestrator::{digest,cursors,watch}` sigue siendo para las
 //! tabs interactivas y no se toca — acá no hace falta comprimir nada.
 
-mod activity;
-mod adapters;
+pub(crate) mod activity;
+pub(crate) mod adapters;
 mod agents;
-mod broker;
+pub(crate) mod broker;
 pub use broker::PendingApproval;
 mod context;
 pub mod orchestration;
 mod plan;
-mod quota;
+pub(crate) mod quota;
 mod roster;
 mod routing;
 mod rules;
@@ -30,6 +30,16 @@ mod worktrees;
 mod test;
 
 pub use store::sweep_orphans;
+pub use supervisor::kill_all_tasks;
+
+/// Las carpetas de una tarea: la del workspace (la del run) y en la que trabaja (su
+/// worktree, o la del proyecto si no tiene). Lo usan los subprocesos que lanza una tarea.
+pub fn task_folders(conn: &rusqlite::Connection, task_id: &str) -> Result<(String, String), String> {
+    let task = store::task_by_id(conn, task_id)?.ok_or_else(|| format!("no hay ninguna tarea {task_id}"))?;
+    let run = store::run_by_id(conn, &task.run_id)?.ok_or("la tarea no tiene run")?;
+    let cwd = task.worktree_path.clone().filter(|_| !task.worktree_removed).unwrap_or(task.cwd);
+    Ok((run.cwd, cwd))
+}
 pub use types::{Fact, Run, Task};
 
 use std::time::Duration;
@@ -48,18 +58,18 @@ fn db_of(app: &AppHandle) -> Result<DbConnection, String> {
 
 /// Las tarjetas de un workspace, más recientes primero.
 #[tauri::command]
-pub fn run_list_tasks(
+pub async fn run_list_tasks(
     workspace_id: String,
-    db: tauri::State<DbConnection>,
+    db: tauri::State<'_, DbConnection>,
 ) -> Result<Vec<Task>, String> {
     let conn = db.lock().map_err(|e| e.to_string())?;
     store::list_tasks(&conn, &workspace_id)
 }
 
 #[tauri::command]
-pub fn run_list_runs(
+pub async fn run_list_runs(
     workspace_id: String,
-    db: tauri::State<DbConnection>,
+    db: tauri::State<'_, DbConnection>,
 ) -> Result<Vec<Run>, String> {
     let conn = db.lock().map_err(|e| e.to_string())?;
     store::list_runs(&conn, &workspace_id)
@@ -206,7 +216,9 @@ pub async fn run_start_orchestration(
     let extras = supervisor::LaunchExtras {
         prompt: None,
         system_prompt: Some(context::LEAD_SYSTEM_PROMPT.to_string()),
-        allowed_tools: orchestration_tool_names(&[Read, Note, Spawn]),
+        // El líder maneja el run entero, subprocesos incluidos (levantar el servidor contra
+        // el que prueban los demás).
+        allowed_tools: [orchestration_tool_names(&[Read, Note, Spawn]), crate::ipc::mcp::process_tool_names()].concat(),
     };
     if let Err(e) = supervisor::start(&app, task.clone(), extras) {
         let conn = db.lock().map_err(|err| err.to_string())?;
@@ -257,6 +269,9 @@ pub(crate) fn launch_planned(app: &AppHandle, db: &DbConnection, task: Task) -> 
         use crate::ipc::mcp::{orchestration_tool_name, orchestration_tool_names, OrchestrationPower::*};
         let mut allowed = orchestration_tool_names(&[Read, Note]);
         allowed.push(orchestration_tool_name(crate::ipc::mcp::ASK_TOOL));
+        // Mirar subprocesos y leer sus logs, sí; lanzarlos o pararlos lo aprueba la persona.
+        allowed.extend(crate::ipc::mcp::process_read_tool_names());
+        allowed.extend(crate::ipc::mcp::lsp_tool_names());
         if can_delegate {
             allowed.push(orchestration_tool_name("task_add"));
         }
@@ -285,7 +300,7 @@ pub(crate) fn launch_planned(app: &AppHandle, db: &DbConnection, task: Task) -> 
 
 /// Para un run entero: lo que espera no arranca y lo que corre se detiene.
 #[tauri::command]
-pub fn run_cancel_run(app: AppHandle, run_id: String) -> Result<(), String> {
+pub async fn run_cancel_run(app: AppHandle, run_id: String) -> Result<(), String> {
     let db = db_of(&app)?;
     let live: Vec<String> = {
         let conn = db.lock().map_err(|e| e.to_string())?;
@@ -313,7 +328,7 @@ pub fn run_cancel_run(app: AppHandle, run_id: String) -> Result<(), String> {
 
 /// Lo que se dejaron escrito los agentes de un run.
 #[tauri::command]
-pub fn run_list_facts(run_id: String, db: tauri::State<DbConnection>) -> Result<Vec<Fact>, String> {
+pub async fn run_list_facts(run_id: String, db: tauri::State<'_, DbConnection>) -> Result<Vec<Fact>, String> {
     let conn = db.lock().map_err(|e| e.to_string())?;
     store::facts_of_run(&conn, &run_id)
 }
@@ -382,7 +397,7 @@ pub fn run_get_tiers(db: tauri::State<DbConnection>) -> routing::Tiers {
 }
 
 #[tauri::command]
-pub fn run_set_tiers(tiers: routing::Tiers, db: tauri::State<DbConnection>) -> Result<routing::Tiers, String> {
+pub async fn run_set_tiers(tiers: routing::Tiers, db: tauri::State<'_, DbConnection>) -> Result<routing::Tiers, String> {
     for c in [routing::Complexity::Trivial, routing::Complexity::Standard, routing::Complexity::Hard] {
         let entries = tiers.get(c);
         // Un tramo vacío no tiene a quién asignar: lanzar con esa complejidad fallaría
@@ -455,7 +470,7 @@ pub struct DiscardedWorktree {
 /// Nunca con la tarea viva: sería sacarle la carpeta a un agente que está trabajando.
 /// Se niega también si hay cambios sin commitear (ver `worktrees::remove`).
 #[tauri::command]
-pub fn run_discard_worktree(app: AppHandle, task_id: String) -> Result<DiscardedWorktree, String> {
+pub async fn run_discard_worktree(app: AppHandle, task_id: String) -> Result<DiscardedWorktree, String> {
     let db = db_of(&app)?;
     let (task, project_cwd, skills_dir) = {
         let conn = db.lock().map_err(|e| e.to_string())?;
@@ -492,7 +507,7 @@ pub fn run_discard_worktree(app: AppHandle, task_id: String) -> Result<Discarded
 }
 
 #[tauri::command]
-pub fn run_cancel_task(app: AppHandle, task_id: String) -> Result<(), String> {
+pub async fn run_cancel_task(app: AppHandle, task_id: String) -> Result<(), String> {
     supervisor::cancel(&app, &task_id)
 }
 
@@ -644,7 +659,7 @@ pub async fn run_reroute_task(
 /// Si todavía corre, la para (ver `supervisor::hand_off`). Si ya terminó, no toca nada:
 /// reabrir una conversación cerrada es solo reanudarla.
 #[tauri::command]
-pub fn run_hand_off_task(app: AppHandle, task_id: String) -> Result<Task, String> {
+pub async fn run_hand_off_task(app: AppHandle, task_id: String) -> Result<Task, String> {
     let db = db_of(&app)?;
     let task = {
         let conn = db.lock().map_err(|e| e.to_string())?;
@@ -691,9 +706,33 @@ pub fn resolve_permission(
     verdict
 }
 
+/// Lo mismo que [`resolve_permission`], para una tab en modo HTML.
+#[allow(clippy::too_many_arguments)]
+pub fn resolve_tab_permission(
+    app: &AppHandle,
+    db: &DbConnection,
+    tab_id: &str,
+    cwd: &str,
+    tool_name: &str,
+    input: serde_json::Value,
+    tool_use_id: Option<String>,
+    timeout: Duration,
+) -> broker::Verdict {
+    supervisor::notify_approvals(app);
+    let verdict = broker::resolve_for_tab(db, tab_id, cwd, tool_name, input, tool_use_id, timeout);
+    supervisor::notify_approvals(app);
+    verdict
+}
+
+/// Descarta lo que una tab en modo HTML estaba esperando: su turno terminó o se paró.
+/// El chat vuelve a pedir la cola al enterarse, así que acá no se avisa.
+pub fn drop_tab_approvals(tab_id: &str) -> usize {
+    broker::drop_tab(tab_id)
+}
+
 /// Los pedidos que están esperando a una persona ahora mismo.
 #[tauri::command]
-pub fn run_pending_approvals() -> Vec<broker::PendingApproval> {
+pub async fn run_pending_approvals() -> Vec<broker::PendingApproval> {
     broker::pending()
 }
 
@@ -703,12 +742,12 @@ pub fn run_pending_approvals() -> Vec<broker::PendingApproval> {
 /// Con `remember`, además deja escrita la regla exacta del pedido para su carpeta, y
 /// resuelve con ella lo que otros agentes de esa carpeta estuvieran esperando.
 #[tauri::command]
-pub fn run_decide_approval(
+pub async fn run_decide_approval(
     app: AppHandle,
     approval_id: String,
     allow: bool,
     remember: bool,
-    db: tauri::State<DbConnection>,
+    db: tauri::State<'_, DbConnection>,
 ) -> Result<bool, String> {
     decide_approval(&app, &db, &approval_id, allow, remember)
 }
@@ -742,6 +781,39 @@ pub fn decide_approval(
     Ok(decided)
 }
 
+/// Contesta una pregunta del agente (`AskUserQuestion`): se aprueba con las respuestas
+/// adentro del input, que es como la herramienta las recibe (`answers`: pregunta →
+/// respuesta). `false` si ya no estaba esperando.
+#[tauri::command]
+pub async fn run_answer_question(
+    app: AppHandle,
+    approval_id: String,
+    answers: std::collections::HashMap<String, String>,
+) -> Result<bool, String> {
+    let Some(pending) = broker::get(&approval_id) else {
+        supervisor::notify_approvals(&app);
+        return Ok(false);
+    };
+    if !broker::is_question(&pending.tool_name) {
+        return Err(format!("'{}' no es una pregunta", pending.tool_name));
+    }
+    let decided = broker::decide_with_input(&approval_id, with_answers(&pending.input, answers));
+    supervisor::notify_approvals(&app);
+    Ok(decided)
+}
+
+/// El input de `AskUserQuestion` con las respuestas puestas.
+pub fn with_answers(
+    input: &serde_json::Value,
+    answers: std::collections::HashMap<String, String>,
+) -> serde_json::Value {
+    let mut out = input.clone();
+    if let Some(object) = out.as_object_mut() {
+        object.insert("answers".into(), serde_json::json!(answers));
+    }
+    out
+}
+
 /// Guarda la regla exacta de un pedido. Devuelve la carpeta en la que quedó.
 fn remember_rule(
     db: &DbConnection,
@@ -755,7 +827,7 @@ fn remember_rule(
         return Ok(None);
     };
     let conn = db.lock().map_err(|e| e.to_string())?;
-    let Some(cwd) = store::project_cwd_of_task(&conn, &pending.task_id) else {
+    let Some(cwd) = broker::cwd_of(&conn, pending) else {
         return Ok(None);
     };
     store::upsert_rule(&conn, &cwd, &pattern, allow)?;
@@ -764,19 +836,19 @@ fn remember_rule(
 
 /// Las reglas de una carpeta, en el orden en que se evalúan.
 #[tauri::command]
-pub fn run_list_rules(cwd: String, db: tauri::State<DbConnection>) -> Result<Vec<store::RuleRow>, String> {
+pub async fn run_list_rules(cwd: String, db: tauri::State<'_, DbConnection>) -> Result<Vec<store::RuleRow>, String> {
     let conn = db.lock().map_err(|e| e.to_string())?;
     store::list_rules(&conn, &cwd)
 }
 
 /// Agrega una regla escrita a mano, y resuelve con ella lo que estuviera esperando.
 #[tauri::command]
-pub fn run_add_rule(
+pub async fn run_add_rule(
     app: AppHandle,
     cwd: String,
     pattern: String,
     allow: bool,
-    db: tauri::State<DbConnection>,
+    db: tauri::State<'_, DbConnection>,
 ) -> Result<store::RuleRow, String> {
     if !rules::is_valid_pattern(&pattern) {
         return Err(format!(
@@ -794,7 +866,7 @@ pub fn run_add_rule(
 }
 
 #[tauri::command]
-pub fn run_delete_rule(id: String, db: tauri::State<DbConnection>) -> Result<bool, String> {
+pub async fn run_delete_rule(id: String, db: tauri::State<'_, DbConnection>) -> Result<bool, String> {
     let conn = db.lock().map_err(|e| e.to_string())?;
     store::delete_rule(&conn, &id)
 }

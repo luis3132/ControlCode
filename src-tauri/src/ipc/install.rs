@@ -45,6 +45,14 @@ pub struct CliInstallStatus {
 /// nadie haya apretado "instalar la CLI": el botón es para poder tipear `ccode`, no un
 /// requisito del navegador ni de la orquestación.
 pub(crate) fn source_binary(app: &AppHandle) -> Option<PathBuf> {
+    // En desarrollo, el que `scripts/dev.mjs` compila al lado de la app. El de los recursos
+    // es una copia del último empaquetado: puede tener meses y no conocer los flags de hoy.
+    if cfg!(debug_assertions) {
+        let built = std::env::current_exe().ok().and_then(|exe| Some(exe.parent()?.join(CLI_FILE)));
+        if let Some(built) = built.filter(|p| p.is_file()) {
+            return Some(built);
+        }
+    }
     // Primero lo que dice Tauri: el directorio de recursos lo calcula él para cada
     // plataforma, así que es la respuesta correcta y no una deducción sobre dónde los
     // habrá dejado el bundler.
@@ -146,7 +154,7 @@ pub fn cli_install_status(app: AppHandle) -> Result<CliInstallStatus, String> {
 }
 
 #[tauri::command]
-pub fn install_cli(app: AppHandle) -> Result<CliInstallStatus, String> {
+pub async fn install_cli(app: AppHandle) -> Result<CliInstallStatus, String> {
     let source = source_binary(&app).ok_or_else(|| {
         format!(
             "No se encontró el binario '{CLI_FILE}' junto a la app. \
@@ -186,7 +194,7 @@ pub fn install_cli(app: AppHandle) -> Result<CliInstallStatus, String> {
 }
 
 #[tauri::command]
-pub fn uninstall_cli(app: AppHandle) -> Result<CliInstallStatus, String> {
+pub async fn uninstall_cli(app: AppHandle) -> Result<CliInstallStatus, String> {
     let dir = target_dir().ok_or("No se pudo determinar el directorio del usuario")?;
     let target = dir.join(CLI_FILE);
 

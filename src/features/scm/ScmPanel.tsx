@@ -9,6 +9,7 @@ import {
 import { BranchIcon, ExternalIcon, GithubIcon, GitlabIcon, PullIcon, PushIcon, UndoIcon } from "@/app/icons";
 import { AppDialog } from "@/shared/ui/AppDialog";
 import { useViewTabsStore } from "@/features/tabs/viewStore";
+import { CreateRepoDialog } from "@/features/forge/CreateRepoDialog";
 import { SignInButton } from "@/features/forge/SignInButton";
 import { useRepoTarget } from "@/features/forge/useRepoTarget";
 import { invalidateRepoInfo } from "@/features/workspaces/useRepoInfo";
@@ -26,6 +27,10 @@ import { isScmError, type Commit, type Provider, type ScmEntry, type ScmError, t
 /** Cada cuánto se vuelve a leer el estado mientras el panel está a la vista. Los agentes
  *  escriben archivos todo el tiempo; sin esto la lista quedaría vieja enseguida. */
 const POLL_MS = 4000;
+/** Con la ventana sin foco (el usuario está en el editor, en el navegador) se lee mucho
+ *  menos: cada lectura son tres `git`, y nadie está mirando la lista. Al volver el foco se
+ *  lee en el momento. */
+const UNFOCUSED_POLL_MS = 20_000;
 
 /** Cuántos commits trae el historial por vez. */
 const LOG_PAGE = 50;
@@ -105,6 +110,11 @@ export function ScmPanel({ cwd }: { cwd: string | null }) {
   /** Sube cada vez que se crea o sube un tag: la lista de tags y el grafo se releen. */
   const [tagsVersion, setTagsVersion] = useState(0);
   const [discard, setDiscard] = useState<{ tracked: string[]; untracked: string[]; label: string } | null>(null);
+  /** El diálogo de crear el repo en la nube: para una carpeta sin repo o un repo sin remoto. */
+  // Los datos con los que se abrió el diálogo de crear el repo. Se congelan: mientras se
+  // crea, la carpeta pasa a ser un repo y el panel se relee, pero el diálogo tiene que
+  // seguir siendo el mismo, con la misma carpeta (es con la que filtra sus avisos).
+  const [creatingRepo, setCreatingRepo] = useState<{ cwd: string; isRepo: boolean } | null>(null);
   const busyRef = useRef(busy);
   busyRef.current = busy;
   const { target } = useRepoTarget(cwd);
@@ -117,7 +127,8 @@ export function ScmPanel({ cwd }: { cwd: string | null }) {
     if (!cwd) return;
     try {
       const next = await scmStatus(cwd);
-      setStatus(next);
+      // Lo mismo que antes no redibuja el panel: pasa en casi todas las lecturas.
+      setStatus((prev) => (prev !== undefined && JSON.stringify(prev) === JSON.stringify(next) ? prev : next));
       if (next) {
         const count = next.staged.length + next.unstaged.length + next.untracked.length + next.conflicted.length;
         if (lastCount.current !== null && lastCount.current !== count) invalidateRepoInfo(next.root);
@@ -141,12 +152,25 @@ export function ScmPanel({ cwd }: { cwd: string | null }) {
   }, [load]);
 
   useEffect(() => {
+    let lastAt = Date.now();
     const id = setInterval(() => {
       // Mientras corre una operación, el estado va a cambiar al terminar: leerlo a mitad
       // mostraría un estado intermedio que parpadea.
-      if (document.visibilityState === "visible" && !busyRef.current) load();
+      if (document.visibilityState !== "visible" || busyRef.current) return;
+      if (!document.hasFocus() && Date.now() - lastAt < UNFOCUSED_POLL_MS) return;
+      lastAt = Date.now();
+      load();
     }, POLL_MS);
-    return () => clearInterval(id);
+    const onFocus = () => {
+      if (busyRef.current) return;
+      lastAt = Date.now();
+      load();
+    };
+    window.addEventListener("focus", onFocus);
+    return () => {
+      clearInterval(id);
+      window.removeEventListener("focus", onFocus);
+    };
   }, [load]);
 
   const root = status?.root ?? null;
@@ -188,30 +212,59 @@ export function ScmPanel({ cwd }: { cwd: string | null }) {
     [status]
   );
 
+  // Crear el repo en GitHub/GitLab/Gitea: inicializa si hace falta, lo deja como `origin`
+  // y sube. Al terminar se relee todo, igual que después de cualquier operación.
+  //
+  // Va SIEMPRE en el mismo lugar del árbol (ver `withDialog`): el panel tiene un `return`
+  // distinto para "no es un repo" y para "es un repo", y crear el repo lo pasa de uno al
+  // otro a mitad del proceso. Colgado de cada uno, React lo desmontaba y lo volvía a montar
+  // vacío: parecía que no había hecho nada, y después aparecía el aviso de que sí.
+  const createRepoDialog = creatingRepo && (
+    <CreateRepoDialog
+      cwd={creatingRepo.cwd}
+      isRepo={creatingRepo.isRepo}
+      onClose={() => setCreatingRepo(null)}
+      onCreated={() => {
+        setCreatingRepo(null);
+        run("create", async () => {}).catch(() => {});
+      }}
+    />
+  );
+  const withDialog = (content: React.ReactNode) => <>{content}{createRepoDialog}</>;
+
   if (!cwd) {
-    return <p className="px-3 py-6 text-center text-[11.5px] text-gray-400 dark:text-white/30">{t("explorer.noTab")}</p>;
+    return withDialog(<p className="px-3 py-6 text-center text-[11.5px] text-gray-400 dark:text-white/30">{t("explorer.noTab")}</p>);
   }
   if (status === undefined) {
-    return (
+    return withDialog(
       <div className="flex flex-col gap-2 px-3.5 py-3">
         {[70, 50, 80, 45].map((w, i) => <Skeleton key={i} variant="text" height={12} width={`${w}%`} />)}
       </div>
     );
   }
   if (status === null) {
-    return (
-      <EmptyState
-        className="m-auto px-4"
-        icon={<BranchIcon className="w-7 h-7" />}
-        title={t("scm.notRepo")}
-        description={t("scm.notRepo.desc")}
-        action={
-          <Button size="sm" variant="primary" disabled={busy !== null}
-            onClick={() => run("init", () => scmInit(cwd))}>
-            {t("scm.init")}
-          </Button>
-        }
-      />
+    return withDialog(
+      <>
+        <EmptyState
+          className="m-auto px-4"
+          icon={<BranchIcon className="w-7 h-7" />}
+          title={t("scm.notRepo")}
+          description={t("scm.notRepo.desc")}
+          action={
+            <div className="flex flex-col gap-2 items-stretch">
+              <Button size="sm" variant="primary" disabled={busy !== null}
+                onClick={() => run("init", () => scmInit(cwd))}>
+                {t("scm.init")}
+              </Button>
+              <Button size="sm" variant="outline" disabled={busy !== null} onClick={() => setCreatingRepo({ cwd, isRepo: false })}
+                className="flex items-center justify-center gap-1.5">
+                <PushIcon className="w-3.5 h-3.5" />
+                {t("scm.createRemote")}
+              </Button>
+            </div>
+          }
+        />
+      </>
     );
   }
 
@@ -230,12 +283,13 @@ export function ScmPanel({ cwd }: { cwd: string | null }) {
     });
   };
 
-  const openEntry = (entry: ScmEntry, group: Group) => {
+  /** Con un click, en una tab provisoria (como en VS Code); con doble click, fija. */
+  const openEntry = (entry: ScmEntry, group: Group, transient = true) => {
     const abs = `${status.root}/${entry.path}`;
     // Un archivo nuevo no tiene contra qué compararse, y uno en conflicto se resuelve
     // editándolo: los dos se abren directo.
-    if (entry.status === "?" || group === "conflicted") openFile(cwd, abs);
-    else openDiff(cwd, status.root, entry.path, group === "staged");
+    if (entry.status === "?" || group === "conflicted") openFile(cwd, abs, undefined, { transient });
+    else openDiff(cwd, status.root, entry.path, group === "staged", undefined, { transient });
   };
 
   const toggleGroup = (g: Group) =>
@@ -255,6 +309,7 @@ export function ScmPanel({ cwd }: { cwd: string | null }) {
       <div
         key={`${group}:${entry.path}`}
         onClick={() => openEntry(entry, group)}
+        onDoubleClick={() => openEntry(entry, group, false)}
         title={entry.origPath ? `${entry.origPath} → ${entry.path}` : entry.path}
         className="group flex items-center gap-1.5 h-[24px] pl-6 pr-2 cursor-pointer
           hover:bg-gray-200/50 dark:hover:bg-white/4"
@@ -328,7 +383,7 @@ export function ScmPanel({ cwd }: { cwd: string | null }) {
     );
   };
 
-  return (
+  return withDialog(
     <>
       <div className="relative flex items-center gap-1 h-8 shrink-0 pl-2 pr-1.5 bg-gray-100/60 dark:bg-white/2">
         <Button variant="custom"
@@ -370,7 +425,7 @@ export function ScmPanel({ cwd }: { cwd: string | null }) {
             className={`cc-t flex items-center gap-0.5 h-5.5 px-1 rounded-md shrink-0
               hover:bg-gray-200 dark:hover:bg-white/10 disabled:opacity-40 disabled:hover:bg-transparent
               ${status.ahead > 0 || (!status.published && status.branch)
-                ? "text-blue-600 dark:text-blue-400"
+                ? "text-accent-600 dark:text-accent-400"
                 : "text-gray-400 dark:text-white/40 hover:text-gray-800 dark:hover:text-white"} py-0`}
           >
             <PushIcon className="w-3.5 h-3.5" />
@@ -391,8 +446,8 @@ export function ScmPanel({ cwd }: { cwd: string | null }) {
       </div>
 
       {busy && (
-        <div className="h-0.5 shrink-0 overflow-hidden bg-blue-500/15">
-          <div className="h-full w-1/3 bg-blue-500 animate-[cc-indeterminate_1.1s_ease-in-out_infinite]" />
+        <div className="h-0.5 shrink-0 overflow-hidden bg-accent-500/15">
+          <div className="h-full w-1/3 bg-accent-500 animate-[cc-indeterminate_1.1s_ease-in-out_infinite]" />
         </div>
       )}
 
@@ -443,7 +498,7 @@ export function ScmPanel({ cwd }: { cwd: string | null }) {
             spellCheck={false}
             className="w-full resize-none px-2.5 py-1.5 rounded-lg outline-none text-[12px] leading-relaxed
               bg-white dark:bg-white/4 border border-gray-200 dark:border-white/10
-              focus:border-blue-500 dark:focus:border-blue-400
+              focus:border-accent-500 dark:focus:border-accent-400
               text-gray-900 dark:text-white placeholder:text-gray-400 dark:placeholder:text-white/25"
           />
           {/* Con el árbol limpio no hay nada que commitear, y lo que sigue es subir: publicar
@@ -459,11 +514,27 @@ export function ScmPanel({ cwd }: { cwd: string | null }) {
                 ? t("scm.pushing")
                 : !status.published ? t("scm.publish") : t("scm.pushCommits", { count: status.ahead })}
             </Button>
+          ) : totalChanges === 0 && status.remotes.length === 0 ? (
+            // Sin remoto, lo que sigue a commitear es publicar el repo en la nube.
+            <Button size="sm" variant="primary" fullWidth disabled={!!busy} onClick={() => setCreatingRepo({ cwd: status.root, isRepo: true })}
+              className="flex items-center justify-center gap-1.5">
+              <PushIcon className="w-3.5 h-3.5" />
+              {t("scm.createRemote")}
+            </Button>
           ) : (
             <Button size="sm" variant="primary" fullWidth disabled={!canCommit} onClick={commit}>
               {busy === "commit"
                 ? t("scm.committing")
                 : stagedCount === 0 && totalChanges > 0 ? t("scm.commitAll") : t("scm.commit")}
+            </Button>
+          )}
+          {/* Con cambios sin commitear y sin remoto, publicar sigue a mano: sube lo ya
+              commiteado, y lo demás queda para el próximo push. */}
+          {totalChanges > 0 && status.remotes.length === 0 && (
+            <Button size="sm" variant="outline" fullWidth disabled={!!busy} onClick={() => setCreatingRepo({ cwd: status.root, isRepo: true })}
+              className="flex items-center justify-center gap-1.5 mt-1.5">
+              <PushIcon className="w-3.5 h-3.5" />
+              {t("scm.createRemote")}
             </Button>
           )}
         </div>
@@ -526,7 +597,7 @@ export function ScmPanel({ cwd }: { cwd: string | null }) {
               className={`cc-t flex items-center gap-1 max-w-[9rem] h-5 px-1.5 rounded-md text-[10px] font-medium
                 ${graphRefs === "current"
                   ? "text-gray-400 dark:text-white/35 hover:text-gray-700 dark:hover:text-white/80 hover:bg-gray-200 dark:hover:bg-white/10"
-                  : "bg-blue-500/12 text-blue-700 dark:text-blue-300 hover:bg-blue-500/20"}`}
+                  : "bg-accent-500/12 text-accent-700 dark:text-accent-300 hover:bg-accent-500/20"}`}
             >
               <BranchIcon className="w-3 h-3 shrink-0" />
               <span className="truncate">{graphLabel}</span>
@@ -555,7 +626,7 @@ export function ScmPanel({ cwd }: { cwd: string | null }) {
                 {log.length >= logLimit && (
                   <Button variant="custom"
                     onClick={() => setLogLimit((n) => n + LOG_PAGE)}
-                    className="w-full h-6 text-[10.5px] text-blue-600 dark:text-blue-400 hover:underline block"
+                    className="w-full h-6 text-[10.5px] text-accent-600 dark:text-accent-400 hover:underline block"
                   >
                     {t("scm.graph.more")}
                   </Button>

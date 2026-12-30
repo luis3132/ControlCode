@@ -1,23 +1,26 @@
 import { useTranslation } from "react-i18next";
 import { Button, DocumentIcon } from "neogestify-ui-components";
 
-import { BranchIcon, GlobeIcon } from "@/app/icons";
+import { BranchIcon, GlobeIcon, IphoneIcon, PhoneIcon, PuzzleIcon } from "@/app/icons";
 import type { AgentPaint } from "@/features/browser/agentPaint";
+import { activeMark, TAB_ACTIVE, TAB_IDLE, TAB_SHELL } from "@/features/tabs/tabStyle";
 
 import type { ViewTab } from "./viewTabs";
 
-const ICON = { file: DocumentIcon, diff: BranchIcon, browser: GlobeIcon } as const;
+const ICON = { file: DocumentIcon, diff: BranchIcon, browser: GlobeIcon, android: PhoneIcon, ios: IphoneIcon, extension: PuzzleIcon } as const;
 
 /**
  * Una tab de archivo, diff o navegador en la barra de arriba.
  *
  * Mismo alto, forma y línea de activa que la de un agente —conviven en la misma tira—,
- * pero en cursiva y sin punto de estado: no hay proceso del que informar, y la cursiva es
- * lo que deja distinguir de un vistazo "esto es un agente" de "esto es algo que abrí".
+ * pero sin punto de estado: no hay proceso del que informar; el icono dice qué es.
+ *
+ * La cursiva es la de VS Code: una tab provisoria, que reemplaza el próximo archivo que se
+ * abra con un click. Doble click la deja fija.
  */
 export function ViewTabItem({
   view, tabKey, className = "", hint, paint = null, paintHint, isActive, groupFocused = true,
-  onActivate, onClose, onPointerDown, onContextMenu,
+  onActivate, onPin, onClose, onPointerDown, onContextMenu,
 }: {
   view: ViewTab;
   /** El color del agente que maneja esta vista. Ausente = la abrió el usuario. */
@@ -32,6 +35,8 @@ export function ViewTabItem({
   /** `false` en un grupo sin el foco: la línea de la activa va en gris. */
   groupFocused?: boolean;
   onActivate: () => void;
+  /** Doble click: la deja fija si era provisoria. */
+  onPin?: () => void;
   onClose: () => void;
   onPointerDown?: (e: React.PointerEvent<HTMLElement>) => void;
   onContextMenu?: (e: React.MouseEvent) => void;
@@ -39,7 +44,7 @@ export function ViewTabItem({
   const { t } = useTranslation();
   const Icon = ICON[view.kind];
   const dirty = view.kind === "file" && view.dirty;
-  const title = view.title || (view.kind === "browser" ? t("browser.newTab") : "");
+  const title = view.title || (view.kind === "browser" ? t("browser.newTab") : view.kind === "android" ? t("android.tab") : view.kind === "ios" ? t("ios.tab") : "");
 
   return (
     <div
@@ -47,25 +52,23 @@ export function ViewTabItem({
       onPointerDown={onPointerDown}
       onContextMenu={onContextMenu && ((e) => { e.preventDefault(); onContextMenu(e); })}
       onClick={onActivate}
+      onDoubleClick={onPin}
       // Click del medio cierra, como en cualquier navegador o editor.
       onAuxClick={(e) => { if (e.button === 1) { e.preventDefault(); onClose(); } }}
-      title={paintHint ?? (view.kind === "browser" ? view.url || title : view.kind === "file" ? view.path : `${view.root}/${view.path}`)}
-      className={`group relative flex items-center gap-2 h-10 pl-3 pr-1.5 shrink-0
-        max-w-52 min-w-24 rounded-t-[9px] cursor-pointer select-none transition-colors duration-150 ${className}
+      title={paintHint ?? (view.kind === "browser" ? view.url || title : view.kind === "android" || view.kind === "ios" || view.kind === "extension" ? title : view.kind === "file" ? view.path : `${view.root}/${view.path}`)}
+      className={`${TAB_SHELL} max-w-52 min-w-24 ${className}
         ${paint && !isActive ? paint.tint : ""}
-        ${isActive
-          ? "bg-gray-50 dark:bg-[#0d1117] text-gray-900 dark:text-white"
-          : "text-gray-500 dark:text-gray-400 hover:bg-gray-200/50 dark:hover:bg-white/5 hover:text-gray-800 dark:hover:text-gray-200"}`}
+        ${isActive ? TAB_ACTIVE : TAB_IDLE}`}
     >
       {/* La barrita del agente: en el borde de adentro, donde no compite con la línea de
           "tab activa" de abajo. Es lo único que hay que mirar para saber de quién es. */}
       {paint && <span className={`absolute top-1.5 bottom-1.5 left-0 w-[3px] rounded-r ${paint.strip}`} />}
-      {isActive && (
-        <span className={`absolute bottom-0 left-0 right-0 h-[2px] ${groupFocused ? "bg-blue-500" : "bg-gray-300 dark:bg-white/20"}`} />
-      )}
+      {isActive && <span className={activeMark(groupFocused)} />}
 
-      <Icon className={`w-3.5 h-3.5 shrink-0 opacity-70 ${paint ? paint.ink : view.kind === "diff" ? "text-amber-500" : ""}`} />
-      <span className="flex-1 min-w-0 truncate text-xs italic">
+      {view.kind === "browser" && view.icon
+        ? <img src={view.icon} alt="" className="w-3.5 h-3.5 shrink-0 object-contain" />
+        : <Icon className={`w-3.5 h-3.5 shrink-0 opacity-70 ${paint ? paint.ink : view.kind === "diff" ? "text-amber-500" : ""}`} />}
+      <span className={`flex-1 min-w-0 truncate text-xs ${view.transient ? "italic" : ""}`}>
         {title}
         {hint && <span className="not-italic text-[10px] text-gray-400 dark:text-white/30"> · {hint}</span>}
       </span>

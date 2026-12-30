@@ -1,6 +1,7 @@
+import { useMemo } from "react";
 import { create } from "zustand";
 
-import { appendProxy, EMPTY_LOG, type DebugLog } from "./debugLog";
+import { appendProxy, EMPTY_LOG, sinceNavigation, type DebugLog } from "./debugLog";
 import { previewNetwork } from "./ipc";
 
 interface DebugState {
@@ -40,4 +41,35 @@ export async function refreshProxyLog(viewId: string, proxyOrigin: string): Prom
   const log = debugLogOf(viewId);
   const page = await previewNetwork(proxyOrigin, log.proxyOrigin === proxyOrigin ? log.proxyNext : 0);
   useDebugStore.getState().apply(viewId, (current) => appendProxy(current, page, proxyOrigin));
+}
+
+const PRESERVE_KEY = "cc-browser-preserve-log";
+
+function savedPreserve(): boolean {
+  try {
+    return localStorage.getItem(PRESERVE_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+/** "Conservar el registro": el panel sigue mostrando lo de las direcciones anteriores. Uno
+ *  solo para la consola y la red de todas las pestañas, como la opción que es. */
+export const usePreserveLog = create<{ on: boolean; toggle: () => void }>((set) => ({
+  on: savedPreserve(),
+  toggle: () => set((s) => {
+    try {
+      localStorage.setItem(PRESERVE_KEY, s.on ? "0" : "1");
+    } catch {
+      /* recordarlo es cortesía */
+    }
+    return { on: !s.on };
+  }),
+}));
+
+/** Lo que muestra el panel de una página. */
+export function useShownLog(viewId: string): DebugLog {
+  const log = useDebugStore((s) => s.logs[viewId] ?? EMPTY_LOG);
+  const preserve = usePreserveLog((s) => s.on);
+  return useMemo(() => (preserve ? log : sinceNavigation(log)), [log, preserve]);
 }

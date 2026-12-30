@@ -7,6 +7,8 @@
  * script autocontenido.
  */
 
+import type { PageMock } from "./page/mocks";
+
 /** Firma de los mensajes que manda la página. Cualquier otro `postMessage` se ignora. */
 export type PageSource = "controlcode-preview";
 /** Firma de los mensajes que manda la app. */
@@ -34,7 +36,7 @@ export interface PickedElement {
 }
 
 export type PageMessage =
-  | { source: PageSource; type: "nav"; payload: { url: string; title: string } }
+  | { source: PageSource; type: "nav"; payload: { url: string; title: string; at?: number } }
   /** Un enlace de la página lleva a otro sitio: la app lo abre con el proxy de ese sitio. */
   | { source: PageSource; type: "nav:open"; payload: { url: string } }
   | { source: PageSource; type: "pick:selected"; payload: { element: PickedElement; keepPicking: boolean } }
@@ -42,9 +44,11 @@ export type PageMessage =
   /** El runtime acaba de arrancar en un documento nuevo. Va antes de saber el origen de la
    *  app, así que no lleva nada más que el id: la app contesta `connect` y recién ahí la
    *  página empieza a mandar lo que capturó. */
-  | { source: PageSource; type: "page:ready"; payload: { doc: string; url: string } }
+  | { source: PageSource; type: "page:ready"; payload: { doc: string; url: string; at?: number } }
   | { source: PageSource; type: "page:reply"; payload: PageReply }
-  | { source: PageSource; type: "debug:batch"; payload: DebugBatch };
+  | { source: PageSource; type: "debug:batch"; payload: DebugBatch }
+  /** Una respuesta simulada se usó: la cuenta la lleva la app, que sobrevive a las recargas. */
+  | { source: PageSource; type: "mock:hit"; payload: { id: string } };
 
 /** Lo que la app le pide a la página por su cuenta (el selector, la historia). */
 export type SimpleAppMessage = {
@@ -52,13 +56,17 @@ export type SimpleAppMessage = {
   type: "pick:on" | "pick:off" | "history:back" | "history:forward" | "hello" | "connect"
   /** La tab del navegador pasó a estar (o dejó de estar) a la vista. */
   | "view:shown" | "view:hidden"
+  /** La página se muestra (o dejó de mostrarse) con el tamaño de otra pantalla. Solo nativa. */
+  | "screen:on" | "screen:off"
   /** Se abrió (o cerró) el panel de debug: la página anota la red solo mientras está abierto. */
   | "net:on" | "net:off";
 };
 
 export type AppMessage =
   | SimpleAppMessage
-  | { source: AppSource; type: "page:run"; id: string; command: PageCommand };
+  | { source: AppSource; type: "page:run"; id: string; command: PageCommand }
+  /** Las respuestas simuladas que valen desde ahora (solo en una página nativa). */
+  | { source: AppSource; type: "mocks"; mocks: PageMock[] };
 
 // ── Órdenes que se ejecutan adentro de la página ─────────────────
 

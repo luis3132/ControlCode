@@ -1,5 +1,7 @@
 import { create } from "zustand";
 
+import { releaseAgentPaint, syncAgentTabs } from "@/features/browser/agentPaint";
+
 import type { PrelaunchStep } from "@/features/prelaunch/types";
 
 import { DEFAULT_WORKSPACE_ID } from "./types";
@@ -85,7 +87,8 @@ export const useTabsStore = create<TabsState>((set) => ({
     return id;
   },
 
-  closeTab: (id) =>
+  closeTab: (id) => {
+    releaseAgentPaint(id);
     set((state) => {
       const idx = state.tabs.findIndex((t) => t.id === id);
       const next = state.tabs.filter((t) => t.id !== id);
@@ -94,7 +97,8 @@ export const useTabsStore = create<TabsState>((set) => ({
         nextActive = next[Math.max(0, idx - 1)]?.id ?? next[0]?.id ?? null;
       }
       return { tabs: next, activeTabId: nextActive };
-    }),
+    });
+  },
 
   activateTab: (id) => set({ activeTabId: id }),
 
@@ -177,3 +181,9 @@ export const useTabsStore = create<TabsState>((set) => ({
 
   setHydrated: (hydrated) => set({ hydrated }),
 }));
+
+// Dos agentes abiertos nunca comparten color (ver `agentPaint`).
+syncAgentTabs(useTabsStore.getState().tabs.map((tab) => tab.id));
+useTabsStore.subscribe((state, prev) => {
+  if (state.tabs !== prev.tabs) syncAgentTabs(state.tabs.map((tab) => tab.id));
+});

@@ -16,7 +16,7 @@ use rusqlite::{Connection, Result as SqlResult};
 
 /// Versión de schema que espera ESTA build. Se guarda en `PRAGMA user_version`, así que
 /// la base sabe sola en qué versión está en vez de deducirlo probando columnas.
-const SCHEMA_VERSION: i32 = 20;
+const SCHEMA_VERSION: i32 = 21;
 
 fn user_version(conn: &Connection) -> SqlResult<i32> {
     conn.query_row("PRAGMA user_version", [], |r| r.get(0))
@@ -267,6 +267,21 @@ pub(crate) fn migrate(conn: &Connection) -> SqlResult<()> {
              closed_at    INTEGER NOT NULL
          );
 
+         -- Las páginas del canvas de cada workspace (ver `features/canvas`). Una fila por
+         -- página y no un JSON por workspace: mover un nodo reescribe solo su página.
+         -- `workspace` es la carpeta en forma comparable, la misma clave con la que el
+         -- frontend agrupa las tabs. `data` es el JSON de sus nodos y su viewport, que
+         -- solo entiende el frontend.
+         CREATE TABLE IF NOT EXISTS canvas_pages (
+             id         TEXT PRIMARY KEY,
+             workspace  TEXT NOT NULL,
+             name       TEXT NOT NULL,
+             position   INTEGER NOT NULL DEFAULT 0,
+             data       TEXT NOT NULL DEFAULT '{}',
+             updated_at INTEGER NOT NULL
+         );
+         CREATE INDEX IF NOT EXISTS idx_canvas_pages_workspace ON canvas_pages(workspace);
+
          -- TUIs que el usuario agrega a mano (las soportadas de fábrica están hardcodeadas
          -- en `agents::AGENTS`). Vive en SQLite y no en el frontend porque Rust necesita
          -- consultarla sin que haya una ventana involucrada: la reconciliación de symlinks
@@ -385,6 +400,33 @@ pub(crate) fn migrate(conn: &Connection) -> SqlResult<()> {
              account_id TEXT NOT NULL REFERENCES git_accounts(id) ON DELETE CASCADE
          );
 
+         -- v19 — Extensiones (ver `extensions`). Solo dónde está cada una: qué aporta se lee
+         -- de su `extension.json` cada vez, que puede cambiar mientras alguien la escribe.
+         CREATE TABLE IF NOT EXISTS extensions (
+             id         TEXT PRIMARY KEY,
+             path       TEXT NOT NULL,
+             created_at INTEGER NOT NULL
+         );
+
+         -- En qué workspaces está activa cada una. `workspace` es la carpeta, o '*' para
+         -- todas; la fila de una carpeta le gana a la de todas. Sin fila, apagada.
+         CREATE TABLE IF NOT EXISTS extension_workspaces (
+             extension_id TEXT NOT NULL REFERENCES extensions(id) ON DELETE CASCADE,
+             workspace    TEXT NOT NULL,
+             enabled      INTEGER NOT NULL,
+             PRIMARY KEY (extension_id, workspace)
+         );
+
+         -- Lo que guarda cada extensión con `host/storage.*`. `workspace` vacío = global. Sin
+         -- FK a propósito: sacar una extensión y volver a ponerla no le borra sus datos.
+         CREATE TABLE IF NOT EXISTS extension_storage (
+             extension_id TEXT NOT NULL,
+             workspace    TEXT NOT NULL DEFAULT '',
+             key          TEXT NOT NULL,
+             value        TEXT NOT NULL,
+             PRIMARY KEY (extension_id, workspace, key)
+         );
+
          -- Comandos de pre-lanzamiento guardados ('entorno conda' → 'conda activate ml').
          -- Son globales y no por agente: un `conda activate` sirve igual para cualquier
          -- TUI. El nombre es único porque es lo que `ccode --pre-preset` recibe.
@@ -395,7 +437,7 @@ pub(crate) fn migrate(conn: &Connection) -> SqlResult<()> {
              created_at INTEGER NOT NULL
          );
 
-         -- v19 — Conexiones SSH a otras computadoras (ver `ssh`). La conexión la hace el
+         -- v20 — Conexiones SSH a otras computadoras (ver `ssh`). La conexión la hace el
          -- `ssh` del sistema, así que acá no hay ni contraseñas ni claves: solo a dónde ir
          -- y con qué archivo de clave, que ya vive en el disco del usuario. El nombre es
          -- único porque es lo que el agente escribe en `ssh_run` y en `ccode ssh run`.
@@ -413,7 +455,7 @@ pub(crate) fn migrate(conn: &Connection) -> SqlResult<()> {
              created_at    INTEGER NOT NULL
          );
 
-         -- v20 — Teléfonos emparejados para el control remoto (ver `remote`). El id es la
+         -- v21 — Teléfonos emparejados para el control remoto (ver `remote`). El id es la
          -- clave pública del dispositivo: es con lo que se presenta ante el relay y lo
          -- único que hace falta para cifrarle. `push_token` es el de Expo, si dio permiso.
          CREATE TABLE IF NOT EXISTS remote_devices (
@@ -625,6 +667,10 @@ pub(crate) fn migrate(conn: &Connection) -> SqlResult<()> {
     // nulo.
     if conn.prepare("SELECT prelaunch FROM tabs LIMIT 1").is_err() {
         conn.execute("ALTER TABLE tabs ADD COLUMN prelaunch TEXT NOT NULL DEFAULT '[]'", [])?;
+    }
+    // Cómo se ve la tab: la TUI en su terminal (`terminal`) o el chat de la app (`html`).
+    if conn.prepare("SELECT mode FROM tabs LIMIT 1").is_err() {
+        conn.execute("ALTER TABLE tabs ADD COLUMN mode TEXT NOT NULL DEFAULT 'terminal'", [])?;
     }
     if conn.prepare("SELECT prelaunch FROM session_history LIMIT 1").is_err() {
         conn.execute(

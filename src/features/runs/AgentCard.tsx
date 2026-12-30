@@ -6,6 +6,7 @@ import { agentIcon } from "@/features/agents/agentIcons";
 
 import { isLive } from "./fleetOrder";
 import { PermissionCard } from "./PermissionCard";
+import { useRunsStore } from "./store";
 import type { PendingApproval, Task, TaskStatus } from "./types";
 
 /** Segundos transcurridos, refrescados solo mientras la tarea sigue viva. */
@@ -47,7 +48,7 @@ const BADGE: Record<TaskStatus, string> = {
   done: "text-gray-500 dark:text-white/40 bg-gray-200/70 dark:bg-white/8",
   failed: "text-red-600 dark:text-red-400 bg-red-500/12",
   cancelled: "text-gray-500 dark:text-white/35 bg-gray-200/70 dark:bg-white/8",
-  handed_off: "text-blue-700 dark:text-blue-300 bg-blue-500/12",
+  handed_off: "text-accent-700 dark:text-accent-300 bg-accent-500/12",
 };
 
 /**
@@ -57,9 +58,10 @@ const BADGE: Record<TaskStatus, string> = {
  * que "qué archivo tocó" viene como dato: las líneas son ya la forma corta (`Bash(cargo
  * test)`), no un recorte de su salida. Quien quiera el detalle abre la tarea como pane.
  */
-export function AgentCard({ task, activity, waiting = [], approval, focused, onCancel, onOpenPane, onShowResult, onDecide, onDiscardWorktree, onReroute }: {
+const NO_ACTIVITY: string[] = [];
+
+export function AgentCard({ task, waiting = [], approval, focused, onCancel, onOpenPane, onShowResult, onDecide, onDiscardWorktree, onReroute }: {
   task: Task;
-  activity: string[];
   /** Las dependencias que todavía no terminaron, por su key. */
   waiting?: string[];
   /** El permiso que esta tarea está esperando, si hay uno. */
@@ -73,6 +75,9 @@ export function AgentCard({ task, activity, waiting = [], approval, focused, onC
   onReroute: () => void;
   onDecide: (allow: boolean, remember: boolean) => void;
 }) {
+  // Cada tarjeta lee SU actividad: si la página leyera el mapa entero, cada línea de
+  // cualquier agente redibujaba la consola completa.
+  const activity = useRunsStore((s) => s.activity[task.id] ?? NO_ACTIVITY);
   const { t } = useTranslation();
   const Icon = agentIcon(task.agentId);
   const elapsed = useElapsed(task);

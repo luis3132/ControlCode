@@ -55,12 +55,13 @@ export function detailFromProxy(d: ProxyRequestDetail): RequestDetail {
   };
 }
 
-export function detailFromPage(e: LoggedRequest): RequestDetail {
+/** `response`: lo que dijo el motor de la respuesta, si la página no lo sabe. */
+export function detailFromPage(e: LoggedRequest, response?: { status: number; mime: string }): RequestDetail {
   const responseHeaders = e.responseHeaders ?? [];
-  const contentType = e.responseBody?.contentType ?? header(responseHeaders, "content-type");
+  const contentType = e.responseBody?.contentType ?? header(responseHeaders, "content-type") ?? response?.mime ?? null;
   return {
     key: `g${e.id}`, via: "page", at: e.at, method: e.method, url: e.url,
-    status: e.status, statusText: e.statusText ?? null,
+    status: e.status ?? response?.status ?? null, statusText: e.statusText ?? null,
     type: e.type === "fetch" || e.type === "xhr" ? "fetch" : typeOf(contentType, e.url),
     contentType, ttfbMs: e.ttfbMs ?? null, durationMs: e.durationMs, size: e.size,
     pending: false, error: e.error ?? null, errorKind: e.errorKind ?? null,

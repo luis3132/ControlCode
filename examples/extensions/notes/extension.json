@@ -1,0 +1,48 @@
+{
+  "id": "controlcode.notes",
+  "name": "Notes",
+  "version": "0.1.0",
+  "engine": "^1.0",
+  "description": "Project notes shared by you and your agents. Example extension: tools, a command and a live view.",
+  "backend": {
+    "command": "node",
+    "args": ["${extensionDir}/backend.mjs"]
+  },
+  "contributes": {
+    "mcp": {
+      "server": "notes",
+      "tools": [
+        {
+          "name": "add_note",
+          "description": "Save a short note in this project's shared notes. The user sees it live in the Notes view.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "text": { "type": "string", "description": "The note" }
+            },
+            "required": ["text"]
+          }
+        },
+        {
+          "name": "list_notes",
+          "description": "List this project's notes, newest first, with their ids.",
+          "readOnly": true
+        },
+        {
+          "name": "delete_note",
+          "description": "Delete a note by its id.",
+          "destructive": true,
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "id": { "type": "integer", "description": "The note's id, from list_notes" }
+            },
+            "required": ["id"]
+          }
+        }
+      ]
+    },
+    "commands": [{ "id": "clear", "title": "Notes: Delete all notes" }],
+    "views": [{ "id": "notes", "title": "Notes", "entry": "ui/index.html", "location": "tab", "icon": "ui/icon.svg" }]
+  }
+}

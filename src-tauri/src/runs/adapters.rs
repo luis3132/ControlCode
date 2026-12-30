@@ -131,6 +131,21 @@ fn tool_event(name: &str, input: &Value) -> AgentEvent {
     AgentEvent::Tool { label: tool_label(&name, &input), name }
 }
 
+/// La etiqueta de un `execute` de OpenCode 2 (Code Mode), que es por donde llama a las tools
+/// MCP: `execute(controlcode.browser_tabs)`. `None` si no es uno, o si no llamó a ninguna.
+pub(crate) fn code_mode_label(part: &Value) -> Option<String> {
+    if part.get("tool").and_then(Value::as_str) != Some("execute") {
+        return None;
+    }
+    let mut names: Vec<&str> = Vec::new();
+    for call in part.pointer("/state/metadata/metadata/toolCalls").and_then(Value::as_array)? {
+        if let Some(name) = call.get("tool").and_then(Value::as_str).filter(|n| !names.contains(n)) {
+            names.push(name);
+        }
+    }
+    (!names.is_empty()).then(|| format!("execute({})", names.join(", ")))
+}
+
 /// Un texto del agente: queda como su respuesta y, si tiene algo, se muestra.
 fn text_event(tally: &mut Tally, text: &str) -> Option<AgentEvent> {
     let text = text.trim();
@@ -163,12 +178,29 @@ impl OpenCode {
     fn config(ctx: &LaunchCtx) -> String {
         let prefix = crate::ipc::mcp::tool_prefix(crate::agents::McpStyle::OpencodeConfig);
         // El mismo servidor que se le pasa a Claude Code en el `--mcp-config` de la tarea.
-        let server = ctx
+        let servers = ctx
             .mcp_config
             .as_ref()
             .and_then(|p| std::fs::read_to_string(p).ok())
             .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
-            .and_then(|v| v.pointer(&format!("/mcpServers/{}", crate::ipc::mcp::SERVER_NAME)).cloned());
+            .and_then(|v| v.get("mcpServers").and_then(Value::as_object).cloned())
+            .unwrap_or_default();
+        let server = servers.get(crate::ipc::mcp::SERVER_NAME).cloned();
+        // Las de las extensiones. Sin terminal, su "ask" es un rechazo: una tarea de
+        // OpenCode las ve pero no las puede usar sin una regla propia del usuario.
+        let extensions: Vec<crate::extensions::agents::McpServer> = servers
+            .iter()
+            .filter(|(name, _)| name.as_str() != crate::ipc::mcp::SERVER_NAME)
+            .map(|(name, s)| crate::extensions::agents::McpServer {
+                name: name.clone(),
+                program: s.get("command").and_then(Value::as_str).unwrap_or_default().to_string(),
+                args: s
+                    .get("args")
+                    .and_then(Value::as_array)
+                    .map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect())
+                    .unwrap_or_default(),
+            })
+            .collect();
         let mut config = match server {
             Some(server) => {
                 let program = server.get("command").and_then(Value::as_str).unwrap_or_default().to_string();
@@ -184,6 +216,7 @@ impl OpenCode {
             }
             None => json!({}),
         };
+        crate::extensions::agents::add_to_opencode(&mut config, &extensions);
         let permission = config
             .as_object_mut()
             .map(|c| c.entry("permission").or_insert_with(|| json!({})))
@@ -207,6 +240,7 @@ impl OpenCode {
 impl HeadlessAgent for OpenCode {
     fn launch(&self, prompt: &str, model: Option<&str>, _budget_usd: Option<f64>, ctx: &LaunchCtx) -> Launch {
         let mut args: Vec<String> = vec!["run".into(), "--format".into(), "json".into()];
+        args.extend(crate::agents::opencode_launch_args());
         if let Some(m) = model {
             args.push("--model".into());
             args.push(m.into());
@@ -236,7 +270,10 @@ impl HeadlessAgent for OpenCode {
             Some("tool_use") => {
                 let name = part.get("tool").and_then(Value::as_str).unwrap_or("tool");
                 let input = part.pointer("/state/input").cloned().unwrap_or(Value::Null);
-                out.push(tool_event(name, &input));
+                out.push(match code_mode_label(&part) {
+                    Some(label) => AgentEvent::Tool { label, name: name.to_string() },
+                    None => tool_event(name, &input),
+                });
             }
             Some("step_finish") => {
                 let tokens = part.get("tokens").cloned().unwrap_or(Value::Null);

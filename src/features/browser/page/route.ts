@@ -58,6 +58,17 @@ export function routeRequest(raw: string, pageHref: string, targetOrigin: string
   };
 }
 
+/**
+ * Cómo enruta sus pedidos una página. Una página nativa (su propio webview, ver
+ * `NativePage`) corre en su origen real y no tiene proxy detrás: el motor ya hace CORS y
+ * cookies como cualquier navegador. Reescribirle los pedidos a `FWD_PATH` los mandaba a su
+ * propio servidor de desarrollo, que contestaba con su HTML o un 404 (issue #31).
+ */
+export function routerFor(native: boolean, targetOrigin: string | null): (raw: string, pageHref: string) => Routed | null {
+  if (native) return () => null;
+  return (raw, pageHref) => routeRequest(raw, pageHref, targetOrigin);
+}
+
 /** El mensaje que un navegador pondría en la consola al bloquear un pedido por CORS. */
 export function corsMessage(original: string, targetOrigin: string | null, reason: string): string {
   return `Access to ${original} from origin '${targetOrigin ?? "?"}' has been blocked by CORS policy: ${reason}`;

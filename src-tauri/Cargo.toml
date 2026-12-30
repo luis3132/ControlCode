@@ -1,6 +1,6 @@
 [package]
 name = "controlcode"
-version = "1.8.8"
+version = "2.3.3"
 description = "Control Code — AI coding agent command center"
 authors = ["luis3132"]
 edition = "2024"
@@ -82,10 +82,19 @@ base64 = "0.22"
 controlcode-relay = { path = "../relay", default-features = false }
 tokio-tungstenite = { version = "0.26", features = ["rustls-tls-webpki-roots"] }
 qrcode = { version = "0.14", default-features = false, features = ["svg"] }
+
+# Android: las capturas que ve el agente van reducidas y en JPEG (una pantalla en PNG pesa
+# megas). Ya venía en el árbol por Tauri; acá solo se le prenden los formatos.
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 keyring = { version = "3", features = ["apple-native", "windows-native", "async-secret-service", "async-io", "crypto-rust"] }
 tauri-plugin-updater = { version = "2", default-features = false, features = ["rustls-tls", "zip"] }
 trash = "5"
 tauri-plugin-clipboard-manager = "2"
+# El árbol de archivos se entera de lo que crean o borran los agentes (inotify, FSEvents,
+# ReadDirectoryChangesW). Ver explorer::watch.
+notify = { version = "8", default-features = false, features = ["macos_fsevent"] }
+# CPU y memoria de cada subproceso y su descendencia, igual en Linux, macOS y Windows.
+sysinfo = { version = "0.38", default-features = false, features = ["system"] }
 
 # Señales POSIX: matar el GRUPO de procesos de una tab y no solo a su líder, para que no
 # queden huérfanos los procesos que el agente haya lanzado (ver terminal::pty_manager).
@@ -96,14 +105,25 @@ libc = "0.2"
 # con la MISMA versión que ya trae wry: el handle que entrega Tauri es de ese crate, y con
 # otra versión serían tipos distintos que no se pueden pasar de uno al otro.
 [target.'cfg(target_os = "linux")'.dependencies]
-webkit2gtk = "2.0"
+# `v2_40` (la pide wry igual): `evaluate_javascript`, para el navegador de las tabs (ver pages).
+webkit2gtk = { version = "2.0", features = ["v2_40"] }
+gtk = "0.18"
 # `png`: la captura llega como superficie de cairo y se escribe como PNG sin otro crate.
 cairo-rs = { version = "0.18", features = ["png"] }
+# Los avisos del escritorio y el acento del portal (ver desktop::linux). La misma versión que
+# ya trae tauri-plugin-opener.
+zbus = "5"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = "0.6"
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSData", "NSDictionary", "NSError", "NSString"] }
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSImage", "NSImageRep", "NSBitmapImageRep"] }
+# Las pantallas de iOS (ver ios::simulator::native): vistas propias por encima del webview y
+# la cola de sus cuadros.
+objc2 = "0.6"
+dispatch2 = "0.3"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSBundle", "NSData", "NSDictionary", "NSError", "NSGeometry", "NSString", "NSUUID", "NSValue"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSColor", "NSColorSpace", "NSImage", "NSImageRep", "NSBitmapImageRep", "NSEvent", "NSResponder", "NSView", "NSWindow"] }
+# Los avisos en el Centro de Notificaciones (ver mac::notify).
+objc2-user-notifications = { version = "0.3", default-features = false, features = ["std", "bitflags", "block2", "UNNotification", "UNNotificationContent", "UNNotificationRequest", "UNNotificationResponse", "UNNotificationTrigger", "UNUserNotificationCenter"] }
 objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "block2", "objc2-app-kit", "WKWebView", "WKSnapshotConfiguration"] }
 
 # Job Objects: el equivalente en Windows del cgroup que se usa en Linux para que la
@@ -122,10 +142,25 @@ windows-sys = { version = "0.61", features = [
     "Win32_System_JobObjects",
     "Win32_System_Threading",
 ] }
-# Capturas del navegador (ver preview::snapshot): WebView2 entrega el PNG en un IStream.
-# Misma regla que arriba: las versiones que ya trae wry.
+# El navegador de las tabs (ver pages::windows) y sus capturas (preview::snapshot: WebView2
+# entrega el PNG en un IStream). Misma regla que arriba: las versiones que ya trae wry.
 webview2-com = "0.39"
-windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_Com", "Win32_UI_Shell"] }
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_Globalization",
+    "Win32_Graphics_Gdi",
+    "Win32_System_Com",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+    # Los avisos y el color de acento (ver desktop::windows).
+    "Data_Xml_Dom",
+    "Foundation",
+    "UI_Notifications",
+    "UI_ViewManagement",
+    "Win32_System_WinRT",
+] }
 
 [dev-dependencies]
 tauri = { version = "2", features = ["test"] }

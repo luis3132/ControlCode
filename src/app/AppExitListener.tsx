@@ -9,7 +9,7 @@ import { ClosingProgress, closeWindowWithSave, exitAllWithSave, installCloseList
  * el SO intenta cerrar la app entera (ej. Alt+F4, Cmd+Q, cerrar la última ventana) mientras
  * hay varias ventanas abiertas. Montado en AppShell, vive en todas las ventanas.
  *
- * Nota: el botón de cerrar propio (`WindowLights`, la ventana es sin decoración) NO pasa
+ * Nota: el botón de cerrar propio (`WindowLights`, o el del sistema en macOS) NO pasa
  * por aquí — cierra su ventana directo, porque cerrar una cualquiera mientras otras siguen
  * abiertas no dispara ExitRequested (solo se dispara al intentar salir del proceso).
  *

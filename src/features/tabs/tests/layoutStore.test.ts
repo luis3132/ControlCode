@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import {
-  activateItem, focusGroup, moveItemTo, resetLayoutSync, splitGroup, syncLayouts, useLayoutStore,
+  activateItem, focusGroup, lastItemOf, moveItemTo, resetLayoutSync, resumeWorkspace, splitGroup, syncLayouts, useLayoutStore,
 } from "../layout/layoutStore";
 import { allGroups, type LayoutNode, type WorkspaceLayout } from "../layout/layoutTree";
 import { useTabsStore } from "../store";
@@ -41,6 +41,35 @@ describe("grupos enganchados a las tabs", () => {
   });
 
   afterEach(() => unsubs.forEach((u) => u()));
+
+  it("volver a una carpeta vuelve a lo último que se miró en ella, no a su primer agente", () => {
+    addAgent(agent("a1", "/a"));
+    addAgent(agent("a2", "/a"));
+    addAgent(agent("a3", "/a"));
+    activateItem("a:a2");
+    openView(file("fa", "/a"));
+    addAgent(agent("b1", "/b"));
+    expect(useTabsStore.getState().activeTabId).toBe("b1");
+
+    expect(lastItemOf("/a")).toBe("v:fa");
+    resumeWorkspace("/a", "a1");
+    expect(useViewTabsStore.getState().activeViewId).toBe("fa");
+    expect(useTabsStore.getState().activeTabId).not.toBe("b1");
+
+    // Un agente, igual.
+    activateItem("a:a3");
+    activateItem("a:b1");
+    resumeWorkspace("/a", "a1");
+    expect(useTabsStore.getState().activeTabId).toBe("a3");
+  });
+
+  it("sin nada recordado (o si lo que se miraba se cerró), al agente que se le pasa", () => {
+    expect(lastItemOf("/nueva")).toBeNull();
+    addAgent(agent("n1", "/nueva"));
+    addAgent(agent("x1", "/x"));
+    resumeWorkspace("/nueva", "n1");
+    expect(useTabsStore.getState().activeTabId).toBe("n1");
+  });
 
   it("lo que se abre cae en el grupo enfocado", () => {
     addAgent(agent("t1"));
@@ -138,5 +167,63 @@ describe("grupos enganchados a las tabs", () => {
     expect(useViewTabsStore.getState().activeViewId).toBe("f1");
     expect(shape(layout().root)).toBe("row([a:t1 *a:t2], [*v:f1])");
     expect(layout().focused).toBe("g2");
+  });
+});
+
+describe("tabs provisorias (como VS Code)", () => {
+  let unsubs: (() => void)[] = [];
+
+  beforeEach(() => {
+    resetLayoutSync();
+    useTabsStore.setState({ tabs: [], activeTabId: null, hydrated: true });
+    useViewTabsStore.setState({ views: [], activeViewId: null, keepMountedIds: [] });
+    const sync = () => syncLayouts();
+    unsubs = [useTabsStore.subscribe(sync), useViewTabsStore.subscribe(sync)];
+  });
+
+  afterEach(() => unsubs.forEach((u) => u()));
+
+  const views = () => useViewTabsStore.getState().views;
+  const paths = () => views().map((v) => (v.kind === "file" ? `${v.path.split("/").pop()}${v.transient ? "~" : ""}` : v.kind));
+  const open = (name: string, transient = true) => useViewTabsStore.getState().openFile("/p", `/p/${name}`, undefined, { transient });
+
+  it("un click reemplaza al anterior en su mismo lugar; no se acumulan", () => {
+    addAgent(agent("t1"));
+    open("pinned.ts", false);
+    open("a.ts");
+    open("b.ts");
+    open("c.ts");
+    expect(paths()).toEqual(["pinned.ts", "c.ts~"]);
+    // En la barra, la nueva quedó donde estaba la vieja (no al final ni en otro grupo).
+    const items = groups()[0]!.items;
+    expect(items).toEqual(["a:t1", `v:${views()[0]!.id}`, `v:${views()[1]!.id}`]);
+    expect(groups()[0]!.active).toBe(`v:${views()[1]!.id}`);
+  });
+
+  it("doble click (abrirla fija) la deja: el próximo click abre otra", () => {
+    addAgent(agent("t1"));
+    open("a.ts");
+    open("a.ts", false);
+    open("b.ts");
+    expect(paths()).toEqual(["a.ts", "b.ts~"]);
+    useViewTabsStore.getState().pinView(views()[1]!.id);
+    open("c.ts");
+    expect(paths()).toEqual(["a.ts", "b.ts", "c.ts~"]);
+  });
+
+  it("una provisoria con cambios sin guardar no se reemplaza", () => {
+    addAgent(agent("t1"));
+    open("a.ts");
+    // Lo que hace FileTab al editarla: la marca sucia y la fija.
+    useViewTabsStore.getState().updateView(views()[0]!.id, { dirty: true, transient: false });
+    open("b.ts");
+    expect(paths()).toEqual(["a.ts", "b.ts~"]);
+  });
+
+  it("reabrir con un click la que ya está fija no la vuelve provisoria", () => {
+    addAgent(agent("t1"));
+    open("a.ts", false);
+    open("a.ts");
+    expect(paths()).toEqual(["a.ts"]);
   });
 });

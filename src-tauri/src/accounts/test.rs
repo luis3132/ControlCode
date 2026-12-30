@@ -102,3 +102,19 @@ fn la_cuenta_principal_de_claude_se_lee_desde_el_home() {
     let codex_dir = home.path().join(".codex");
     assert_eq!(system_marker_root(spec("codex"), home.path(), &codex_dir), codex_dir);
 }
+
+/// OpenCode 2 guarda las credenciales en su base y ya no escribe `auth.json`.
+#[test]
+fn el_perfil_de_opencode_2_mira_las_credenciales_de_su_base() {
+    let dir = TempDir::new();
+    dir.write("opencode/.keep", "");
+    let path = dir.path().join("opencode/opencode.db");
+    let conn = rusqlite::Connection::open(&path).unwrap();
+    conn.execute_batch("PRAGMA journal_mode=WAL; CREATE TABLE credential (id TEXT, value TEXT);").unwrap();
+    assert_eq!(read_identity(dir.path(), spec("opencode")), (false, None), "sin credenciales");
+
+    conn.execute("INSERT INTO credential VALUES ('cred_1', 'x')", []).unwrap();
+    assert_eq!(read_identity(dir.path(), spec("opencode")), (true, None), "con la base abierta");
+    drop(conn);
+    assert_eq!(read_identity(dir.path(), spec("opencode")), (true, None), "con la base cerrada");
+}

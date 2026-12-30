@@ -77,7 +77,6 @@ fn image_mime(path: &Path) -> Option<&'static str> {
     IMAGES.iter().find(|(e, _)| *e == ext).map(|(_, mime)| *mime)
 }
 
-#[tauri::command]
 pub fn explorer_read_file(path: String) -> Result<FileContent, String> {
     let file = Path::new(&path);
     let meta = std::fs::metadata(file).map_err(|e| format!("no se pudo leer {path}: {e}"))?;
@@ -115,7 +114,6 @@ pub fn explorer_read_file(path: String) -> Result<FileContent, String> {
 }
 
 /// `None` = ya no existe (lo borró un agente con la tab abierta).
-#[tauri::command]
 pub fn explorer_file_stat(path: String) -> Result<Option<FileStat>, String> {
     match std::fs::metadata(&path) {
         Ok(meta) => Ok(Some(FileStat { mtime: mtime_ms(&meta), size: meta.len() })),
@@ -128,7 +126,6 @@ pub fn explorer_file_stat(path: String) -> Result<Option<FileStat>, String> {
 ///
 /// Sin esa condición, guardar una tab abierta hace un rato pisaría en silencio lo que un
 /// agente escribió mientras tanto — y es exactamente lo que pasa en esta app todo el día.
-#[tauri::command]
 pub fn explorer_write_file(
     path: String,
     content: String,
@@ -149,6 +146,26 @@ pub fn explorer_write_file(
     write_atomic(&target, content.as_bytes())?;
     let meta = std::fs::metadata(&target).map_err(|e| e.to_string())?;
     Ok(WriteOutcome::Saved { mtime: mtime_ms(&meta) })
+}
+
+/// Escribe un archivo nuevo o lo reemplaza, creando las carpetas que falten: lo que exporta
+/// un diagrama (PNG, PDF) o un diagrama recién creado en `docs/diagrams/`. `base64` para lo
+/// binario; `text` para lo demás. Devuelve el mtime con que quedó.
+pub fn explorer_write_bytes(path: String, text: Option<String>, base64: Option<String>) -> Result<i64, String> {
+    let bytes = match (text, base64) {
+        (Some(text), _) => text.into_bytes(),
+        (None, Some(data)) => base64::engine::general_purpose::STANDARD
+            .decode(data.as_bytes())
+            .map_err(|e| format!("base64 inválido: {e}"))?,
+        (None, None) => return Err("Falta el contenido".to_string()),
+    };
+    let target = Path::new(&path);
+    if let Some(parent) = target.parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent).map_err(|e| format!("no se pudo crear {}: {e}", parent.display()))?;
+    }
+    write_atomic(target, &bytes)?;
+    let meta = std::fs::metadata(target).map_err(|e| e.to_string())?;
+    Ok(mtime_ms(&meta))
 }
 
 /// Temporal al lado y `rename`: un corte a mitad de camino deja el original intacto. El

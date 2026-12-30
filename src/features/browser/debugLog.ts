@@ -20,11 +20,22 @@ export interface LoggedRequest extends PageNetworkEntry {
   doc: string;
 }
 
-/** Una carga de documento: lo que separa una página de la siguiente en el log. */
+/** Una dirección nueva: lo que separa una página de la siguiente en el log. */
 export interface DocMark {
   id: number;
   doc: string;
   url: string;
+  /** Cuándo empezó a cargar. */
+  at: number;
+  /** Cambió de ruta sin cargar otro documento (una SPA). */
+  soft?: boolean;
+}
+
+export interface EngineResponse {
+  url: string;
+  status: number;
+  mime: string;
+  /** Cuándo terminó de llegar. */
   at: number;
 }
 
@@ -39,6 +50,9 @@ export interface DebugLog {
   /** De qué proxy son `proxy` y `proxyNext`: navegar a otro servidor en la misma tab es
    *  otro proxy, que numera desde cero. */
   proxyOrigin: string | null;
+  /** Lo que el motor dice de cada respuesta de una página nativa: ella misma no puede saber el
+   *  status de sus imágenes, sus scripts ni el del documento. */
+  responses: EngineResponse[];
   /** Consola y documentos comparten numeración: así un cursor sirve para las dos. */
   nextId: number;
 }
@@ -46,17 +60,73 @@ export interface DebugLog {
 export const MAX_CONSOLE = 2000;
 export const MAX_REQUESTS = 1500;
 
-export const EMPTY_LOG: DebugLog = { console: [], docs: [], requests: [], proxy: [], proxyNext: 0, proxyOrigin: null, nextId: 1 };
+export const EMPTY_LOG: DebugLog = { console: [], docs: [], requests: [], proxy: [], proxyNext: 0, proxyOrigin: null, responses: [], nextId: 1 };
 
 const tail = <T,>(items: T[], max: number) => (items.length > max ? items.slice(items.length - max) : items);
 
 export function startDocument(log: DebugLog, doc: string, url: string, at: number): DebugLog {
-  if (log.docs[log.docs.length - 1]?.doc === doc) return log;
+  // Cualquiera y no solo el último: lo que el documento anterior manda al irse puede llegar
+  // después de que el nuevo se anuncie, y no es una carga más.
+  if (log.docs.some((d) => d.doc === doc)) return log;
   return {
     ...log,
     docs: tail([...log.docs, { id: log.nextId, doc, url, at }], 200),
     nextId: log.nextId + 1,
   };
+}
+
+/** Lo que identifica a una pantalla. Los parámetros no: filtrar una lista los cambia con cada
+ *  tecla. El ancla tampoco, salvo que sea la ruta (`#/pedidos`). */
+function routeOf(url: string): string {
+  try {
+    const { origin, pathname, hash } = new URL(url);
+    return origin + pathname + (/^#!?\//.test(hash) ? hash.split("?")[0] : "");
+  } catch {
+    return url;
+  }
+}
+
+/** La página está en `url`. Si es otra pantalla, empieza un tramo nuevo, como con una carga. */
+export function changeRoute(log: DebugLog, url: string, at: number): DebugLog {
+  const last = log.docs[log.docs.length - 1];
+  if (!last || routeOf(last.url) === routeOf(url)) return log;
+  return {
+    ...log,
+    docs: tail([...log.docs, { id: log.nextId, doc: last.doc, url, at: Math.max(at, last.at), soft: true }], 200),
+    nextId: log.nextId + 1,
+  };
+}
+
+/**
+ * Solo lo de la dirección en la que está la página, que es lo que muestra el panel (como las
+ * DevTools sin "Preserve log"). Nada se borra: el registro entero sigue ahí para "Conservar" y
+ * para los agentes, que leen con un cursor. Por hora y no por orden de llegada: la página manda
+ * en tandas.
+ */
+export function sinceNavigation(log: DebugLog): DebugLog {
+  const mark = log.docs[log.docs.length - 1];
+  if (!mark) return log;
+  const now = (e: { at: number; doc?: string }) => e.at >= mark.at && (e.doc === undefined || e.doc === mark.doc);
+  return { ...log, docs: [mark], console: log.console.filter(now), requests: log.requests.filter(now), proxy: log.proxy.filter(now) };
+}
+
+/** Un mensaje, y cuántas veces seguidas salió. */
+export interface ConsoleGroup {
+  entry: LoggedConsole;
+  count: number;
+}
+
+/** Junta los repetidos seguidos: un error en un bucle es un renglón con un número. */
+export function groupRepeats(entries: LoggedConsole[]): ConsoleGroup[] {
+  const groups: ConsoleGroup[] = [];
+  for (const entry of entries) {
+    const last = groups[groups.length - 1];
+    const same = last && last.entry.text === entry.text && last.entry.level === entry.level && last.entry.kind === entry.kind
+      && last.entry.source === entry.source && last.entry.doc === entry.doc && entry.kind !== "input" && entry.kind !== "result";
+    if (same) last.count += 1;
+    else groups.push({ entry, count: 1 });
+  }
+  return groups;
 }
 
 export function appendBatch(log: DebugLog, batch: DebugBatch): DebugLog {
@@ -96,22 +166,42 @@ export function appendProxy(log: DebugLog, page: ProxyNetworkPage, origin: strin
   return { ...log, proxy: tail(merged, MAX_REQUESTS), proxyNext: Math.max(log.proxyNext, page.next) };
 }
 
+export function addResponse(log: DebugLog, { url, status, mime, at }: EngineResponse): DebugLog {
+  if (status === 0) return log;
+  return { ...log, responses: tail([...log.responses, { url, status, mime, at }], MAX_REQUESTS) };
+}
+
+/** Lejos de esto, la respuesta es de otro pedido a la misma dirección. */
+const SAME_RESPONSE_MS = 2000;
+
+/** La respuesta de este pedido: la de su dirección que llegó cuando él terminó. El motor y la
+ *  página lo cuentan por separado, así que la hora es lo único que los une. */
+export function responseOf(responses: EngineResponse[], e: PageNetworkEntry): EngineResponse | undefined {
+  const end = e.at + (e.durationMs ?? 0);
+  let best: EngineResponse | undefined;
+  for (const r of responses) {
+    if (r.url !== e.url || Math.abs(r.at - end) > SAME_RESPONSE_MS) continue;
+    if (!best || Math.abs(r.at - end) < Math.abs(best.at - end)) best = r;
+  }
+  return best;
+}
+
 export function clearConsole(log: DebugLog): DebugLog {
   return { ...log, console: [], docs: log.docs.slice(-1) };
 }
 
 export function clearNetwork(log: DebugLog): DebugLog {
-  return { ...log, requests: [], proxy: [] };
+  return { ...log, requests: [], proxy: [], responses: [] };
 }
 
-/** Errores y avisos del documento actual: los de páginas anteriores ya no dicen cómo está
+/** Errores y avisos de la dirección actual: los de páginas anteriores ya no dicen cómo está
  *  la que se ve. */
 export function currentCounts(log: DebugLog): { errors: number; warnings: number } {
-  const doc = log.docs[log.docs.length - 1]?.doc;
+  const mark = log.docs[log.docs.length - 1];
   let errors = 0;
   let warnings = 0;
   for (const entry of log.console) {
-    if (doc && entry.doc !== doc) continue;
+    if (mark && (entry.at < mark.at || entry.doc !== mark.doc)) continue;
     if (entry.level === "error") errors += 1;
     else if (entry.level === "warn") warnings += 1;
   }
@@ -183,7 +273,21 @@ const INITIATOR: Record<string, RequestType> = {
   link: "style", css: "style", img: "image", image: "image", video: "media", audio: "media",
 };
 
+function pageType(e: LoggedRequest, response: EngineResponse | undefined): RequestType {
+  if (e.type === "document") return "document";
+  // Un `<link>` puede traer una hoja de estilos, un ícono o una fuente: si se sabe qué llegó, manda.
+  const any = e.type === "link" || e.type === "css";
+  if (any && (response || /\.\w+$/.test(e.url))) return typeOf(response?.mime, e.url);
+  return INITIATOR[e.type] ?? typeOf(response?.mime, e.url);
+}
+
 export function requestRows(log: DebugLog): RequestRow[] {
+  const byUrl = new Map<string, EngineResponse[]>();
+  for (const r of log.responses) {
+    const known = byUrl.get(r.url);
+    if (known) known.push(r);
+    else byUrl.set(r.url, [r]);
+  }
   const rows: RequestRow[] = [
     ...log.proxy.map((e): RequestRow => ({
       key: `p${e.seq}`, at: e.at, method: e.method, url: e.url, status: e.status, statusText: e.statusText ?? null,
@@ -192,13 +296,19 @@ export function requestRows(log: DebugLog): RequestRow[] {
       // Una entrada vieja (sin `finished`) ya había terminado: el proxy anotaba al final.
       pending: e.finished === false && !e.error, version: e.rev ?? 0, via: "proxy",
     })),
-    ...log.requests.map((e): RequestRow => ({
-      key: `g${e.id}`, at: e.at, method: e.method, url: e.url, status: e.status, statusText: e.statusText ?? null,
-      type: INITIATOR[e.type] ?? typeOf(null, e.url), ttfbMs: e.ttfbMs ?? null, durationMs: e.durationMs, size: e.size,
-      error: e.error ?? null, errorKind: e.errorKind ?? null,
-      contentType: e.responseBody?.contentType ?? e.responseHeaders?.find((h) => h.name === "content-type")?.value ?? null,
-      pending: false, version: 0, via: "page",
-    })),
+    ...log.requests.map((e): RequestRow => {
+      const response = responseOf(byUrl.get(e.url) ?? [], e);
+      return {
+        key: `g${e.id}`, at: e.at, method: e.method, url: e.url,
+        status: e.status ?? response?.status ?? null, statusText: e.statusText ?? null,
+        type: pageType(e, response),
+        ttfbMs: e.ttfbMs ?? null, durationMs: e.durationMs, size: e.size,
+        error: e.error ?? null, errorKind: e.errorKind ?? null,
+        contentType: e.responseBody?.contentType ?? e.responseHeaders?.find((h) => h.name === "content-type")?.value
+          ?? response?.mime ?? null,
+        pending: false, version: 0, via: "page",
+      };
+    }),
   ];
   return rows.sort((a, b) => a.at - b.at);
 }
@@ -315,7 +425,7 @@ export function consoleForAgent(
   ];
 
   const items: { id: number; line: string }[] = [
-    ...marks.map((d) => ({ id: d.id, line: `── ${formatClock(d.at)} página cargada: ${d.url} ──` })),
+    ...marks.map((d) => ({ id: d.id, line: `── ${formatClock(d.at)} ${d.soft ? "cambió de ruta" : "página cargada"}: ${d.url} ──` })),
     ...shown.map((e) => {
       const prefix = e.kind === "exception" ? "Uncaught " : "";
       let line = `${formatClock(e.at)} ${e.level.toUpperCase().padEnd(5)} ${prefix}${e.text}`;

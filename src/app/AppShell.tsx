@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo } from "react";
 import { Outlet, useLocation, useNavigate } from "react-router-dom";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -6,38 +6,55 @@ import { useTabsStore } from "@/features/tabs/store";
 import type { Tab } from "@/features/tabs/types";
 import { initTabsPersistence } from "@/features/tabs/persistence";
 import { SideHead } from "@/app/SideHead";
-import { ActivityRail } from "@/app/ActivityRail";
+import "@/app/activities/core";
+import { ActivityLayer, ActivityRail } from "@/app/activities/ActivityZone";
+import type { ActivityContext } from "@/app/activities/registry";
+import { PANEL_WIDTH, SidePanel } from "@/app/activities/SidePanel";
+import { useOpenPanel } from "@/app/activities/sides";
+import { CollapsedHead } from "@/app/SideHead";
 import { StatusBar } from "@/app/StatusBar";
 import { TabBar } from "@/features/tabs/TabBar";
-import { WorkspacesPanel } from "@/features/workspaces/WorkspacesPanel";
-import { ExplorerPanel } from "@/features/explorer/ExplorerPanel";
 import { SettingsModal } from "@/features/settings/SettingsModal";
 import { AccountsModal } from "@/features/accounts/AccountsModal";
 import { RouteModal } from "@/app/RouteModal";
 import { EditorArea } from "@/features/tabs/EditorArea";
 import { initLayoutSync } from "@/features/tabs/layout/layoutStore";
 import { initViewTabsPersistence } from "@/features/tabs/viewStore";
-import { useUiStore } from "@/app/uiStore";
+import { initCanvasPersistence } from "@/features/canvas/store";
+import { initPanelFit, useUiStore } from "@/app/uiStore";
 import { buildWorkspaceTree } from "@/features/workspaces/workspaceTree";
 import { useRepoInfo } from "@/features/workspaces/useRepoInfo";
 import { useSnapshotsStore } from "@/features/workspaces/snapshotsStore";
 import { ResizeHandles } from "@/app/ResizeHandles";
+import { useWindowMode } from "@/app/useWindowMode";
+import { useMacApp } from "@/app/mac/useMacApp";
 import { useGlobalShortcuts } from "@/app/useGlobalShortcuts";
 import { VIEW_OVERLAY_ID } from "@/shared/ui/ViewModal";
 import { AppExitListener } from "@/app/AppExitListener";
 import { SyncRunner } from "@/features/sync/SyncRunner";
 import { UpdateNotifier } from "@/features/updates/UpdateNotifier";
 import { ApprovalToast } from "@/features/runs/ApprovalToast";
+import { ExtensionsHost } from "@/features/extensions/ExtensionsHost";
+import { BackgroundAgents } from "@/features/background/BackgroundAgents";
+import { SlidesOverlay } from "@/features/slides/SlidesOverlay";
 import type { ShellOutletContext } from "@/app/shellContext";
 import { AskDialog } from "@/features/ask/AskDialog";
 import { useAgentsStore } from "@/features/agents/store";
 import { initCliBridge } from "@/features/orchestrator/cliBridge";
+import { initAndroidEvents } from "@/features/android/store";
+import { initIosEvents } from "@/features/ios/store";
 import { useFleetEvents } from "@/features/runs/useFleetEvents";
+import { useProcessEvents } from "@/features/processes/useProcessEvents";
+import { initNotifications } from "@/features/notifications/watch";
+import { useNotificationOpen } from "@/features/notifications/useNotificationOpen";
 import { detectAgents } from "@/features/agents/ipc";
 import { loadWindowState, type RestoredTabRow } from "@/features/tabs/ipc";
+import { IS_MAC } from "@/shared/platform";
+import { useTerminalActivityWatch } from "@/features/terminal/terminalActivity";
+import { markDormant } from "@/features/terminal/hibernation";
 
 /** Las rutas que se muestran como modal encima de las terminales en vez de reemplazarlas. */
-const MODAL_ROUTES = ["/skills", "/marketplace", "/fleet", "/forge"];
+const MODAL_ROUTES = ["/skills", "/marketplace", "/fleet", "/forge", "/processes"];
 
 function toFrontendTab(row: RestoredTabRow): Tab {
   return {
@@ -55,6 +72,7 @@ function toFrontendTab(row: RestoredTabRow): Tab {
     accountId: row.accountId ?? undefined,
     prelaunch: row.prelaunch ?? undefined,
     openedAt: row.openedAt,
+    mode: row.mode === "html" ? "html" : undefined,
   };
 }
 
@@ -72,9 +90,11 @@ export function AppShell() {
   // entorno es que nada tape el trabajo. Las rutas no cambian — adentro se sigue
   // navegando igual (el detalle de una skill, los repos del marketplace).
   const asModal = MODAL_ROUTES.some((p) => location.pathname.startsWith(p));
-  const [isMaximized, setIsMaximized] = useState(false);
+  const { maximized, fullscreen } = useWindowMode();
+  useMacApp();
+  useNotificationOpen();
   const activeTabId = useTabsStore((s) => s.activeTabId);
-  const workspacesCollapsed = useUiStore((s) => s.workspacesCollapsed);
+  const leftCollapsed = useOpenPanel("left") === null;
   const settingsOpen = useUiStore((s) => s.settingsOpen);
   const setSettingsOpen = useUiStore((s) => s.setSettingsOpen);
   const accountsOpen = useUiStore((s) => s.accountsOpen);
@@ -102,13 +122,20 @@ export function AppShell() {
   // El encabezado del lateral mide exactamente lo mismo que el riel más el panel, para
   // que la división vertical sea una sola línea de arriba a abajo.
   const RAIL_W = 48;
-  const PANEL_W = 272;
-  const sideWidth = RAIL_W + (workspacesCollapsed ? 0 : PANEL_W);
+  const sideWidth = RAIL_W + (leftCollapsed ? 0 : PANEL_WIDTH.left);
+  const activityCtx = useMemo<ActivityContext>(
+    () => ({ groups, cwd: activeTab?.cwd ?? null, repo: activeRepo }),
+    [groups, activeTab?.cwd, activeRepo]
+  );
 
   useGlobalShortcuts();
   // La flota se escucha desde acá y no desde su pantalla: un agente que pide permiso con
   // la consola cerrada tiene que verse igual (ver `useFleetEvents`).
   useFleetEvents();
+  // Los subprocesos, igual: la insignia del riel los cuenta con la sección cerrada.
+  useProcessEvents();
+  // Qué terminales están trabajando, para las tabs y para la lista de Carpetas.
+  useTerminalActivityWatch();
 
   useEffect(() => {
     detectAgents().then(setDetectedAgents);
@@ -120,27 +147,26 @@ export function AppShell() {
   // Puente de la CLI `ccode`: esta ventana queda disponible para atender los comandos
   // que solo el frontend puede resolver (crear/cerrar tabs).
   useEffect(() => initCliBridge(), []);
+  useEffect(() => initAndroidEvents(), []);
+  useEffect(() => initIosEvents(), []);
+  // Los avisos de la campana y el punto de "terminó" de las tabs: escuchan los stores de
+  // siempre y comparan cada cambio con el anterior.
+  useEffect(() => initNotifications(), []);
+  // Con la ventana angosta queda desplegado un solo panel lateral (ver `app/panels`).
+  useEffect(() => initPanelFit(), []);
 
-  // Maximizada, la ventana ocupa el área de trabajo del monitor borde a borde — con la
-  // ventana transparent:true, esquinas redondeadas ahí se verían como triángulos
-  // recortados (sin nada detrás), así que se quitan mientras esté maximizada.
-  useEffect(() => {
-    const win = getCurrentWindow();
-    win.isMaximized().then(setIsMaximized);
-
-    let unlisten: (() => void) | undefined;
-    win.onResized(async () => {
-      setIsMaximized(await win.isMaximized());
-    }).then((fn) => { unlisten = fn; });
-
-    return () => { unlisten?.(); };
-  }, []);
+  // Maximizada o a pantalla completa, la ventana va borde a borde — con la ventana
+  // transparent:true, esquinas redondeadas ahí se verían como triángulos recortados (sin
+  // nada detrás), así que se quitan mientras dure. En macOS la ventana es del sistema: él
+  // redondea las esquinas y la redimensiona desde los bordes.
+  const edgeToEdge = IS_MAC || maximized || fullscreen;
 
   // Restaura el estado de tabs de esta ventana (mismas tabs/cwd/agente/orden con que se cerró).
   useEffect(() => {
     initTabsPersistence();
     const myLabel = getCurrentWindow().label;
     initViewTabsPersistence(myLabel);
+    initCanvasPersistence(myLabel);
     // Después de las vistas: el árbol guardado se contrasta contra las tabs que existen.
     initLayoutSync(myLabel);
     loadWindowState(myLabel)
@@ -152,6 +178,8 @@ export function AppShell() {
           // siempre, no solo cuando trae tabs.
           setWorkspaceId(restored.window.workspaceId);
           if (restored.tabs.length > 0) {
+            // Se lanzan recién cuando se muestran: ver `useDormant`.
+            markDormant(restored.tabs.map((row) => row.id));
             hydrateFromBackend(restored.tabs.map(toFrontendTab));
             navigate("/workspace");
           }
@@ -194,21 +222,26 @@ export function AppShell() {
   }, [tabs.length, isWorkspace, navigate]);
 
   return (
-    <div className={`flex flex-col h-screen overflow-hidden
-      bg-gray-50 dark:bg-[#0d1117]
+    <div className={`cc-shell cc-clip flex flex-col h-screen min-w-0
+      bg-gray-50 dark:bg-surface
       text-gray-900 dark:text-white
-      ${isMaximized ? "" : "rounded-xl"}`}>
+      ${edgeToEdge ? "" : "rounded-xl"}`}>
 
-      <ResizeHandles />
+      {!IS_MAC && !fullscreen && <ResizeHandles />}
       <AppExitListener />
       <SyncRunner />
+      {/* Los eventos de las extensiones y sus vistas laterales. */}
+      <ExtensionsHost />
       {/* Los avisos de la esquina, apilados: un permiso pendiente arriba de la versión
           nueva, sin taparse entre ellos. */}
-      <div className="fixed bottom-4 right-4 z-40 flex flex-col items-end gap-2 pointer-events-none
+      <div data-over-page-children className="fixed bottom-4 right-4 z-40 flex flex-col items-end gap-2 pointer-events-none
         [&>*]:pointer-events-auto">
         <ApprovalToast />
         <UpdateNotifier />
+        <BackgroundAgents />
       </div>
+      {/* Presentar a pantalla completa, y la exportación de una presentación a PDF. */}
+      <SlidesOverlay />
       {/* Encima de todo y fuera de las rutas: lo pregunta un agente que está esperando, y
           no puede depender de en qué pantalla esté parado el usuario. */}
       <AskDialog />
@@ -216,19 +249,19 @@ export function AppShell() {
       {/* Fila 0: encabezado del lateral (controles de ventana + nombre) y, a partir de
           donde ese lateral termina, las tabs de agente. Nada más — lo que antes vivía a
           la derecha de la barra de título se mudó al riel y a la barra de abajo. */}
-      <div className="flex shrink-0">
+      <div className="cc-clip flex shrink-0 min-w-0">
         <SideHead width={sideWidth} />
-        <TabBar showLights={workspacesCollapsed} />
+        <TabBar showLights={leftCollapsed} activityCtx={activityCtx} />
       </div>
 
-      <div className="flex flex-1 min-h-0">
-        {/* Izquierda: los AGENTES. Es lo primero que se ve porque en un entorno de
-            desarrollo para agentes lo primero es qué está corriendo; el árbol de
-            archivos es el panel secundario y va del otro lado. */}
-        <ActivityRail agentCount={tabs.length} />
-        {!workspacesCollapsed && <WorkspacesPanel groups={groups} width={PANEL_W} />}
+      <div className="cc-clip flex flex-1 min-h-0 min-w-0">
+        {/* A cada lado, un riel con botones y el panel del que esté elegido. Qué hay en cada
+            uno lo decide la persona (ver `activities`): de fábrica, los agentes a la
+            izquierda y los archivos a la derecha. */}
+        <ActivityRail side="left" ctx={activityCtx}>{leftCollapsed && <CollapsedHead />}</ActivityRail>
+        <SidePanel side="left" ctx={activityCtx} />
 
-        <div className="relative flex-1 min-w-0 overflow-hidden">
+        <div className="cc-content cc-clip relative flex-1 min-w-0">
           {/* Las terminales y las demás tabs, siempre montadas para preservar los PTYs, en
               los grupos de la pantalla dividida. */}
           <div
@@ -273,15 +306,12 @@ export function AppShell() {
           />
         </div>
 
-        {/* Derecha: los archivos del workspace activo. */}
-        <ExplorerPanel
-          cwd={activeTab?.cwd ?? null}
-          repo={activeRepo}
-          title={activeRepo?.branch ?? activeTab?.cwd.split(/[\\/]/).filter(Boolean).pop() ?? ""}
-        />
+        <SidePanel side="right" ctx={activityCtx} />
+        <ActivityRail side="right" ctx={activityCtx} />
       </div>
 
-      <StatusBar repo={activeRepo} />
+      <StatusBar repo={activeRepo} activityCtx={activityCtx} />
+      <ActivityLayer />
 
       {settingsOpen && <SettingsModal onClose={() => setSettingsOpen(false)} />}
       {accountsOpen && <AccountsModal onClose={() => setAccountsOpen(false)} />}

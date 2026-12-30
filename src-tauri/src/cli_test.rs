@@ -301,3 +301,25 @@ fn ssh_run_takes_host_and_command_loose_and_waits_as_asked() {
     let copying = json!({ "tool": "ssh_copy", "args": {} });
     assert!(read_timeout_for("ssh.tool", &copying) > Duration::from_secs(1800));
 }
+
+#[test]
+fn ext_toma_la_carpeta_o_el_id_sueltos() {
+    assert_eq!(parse("ext.dev", &["../notes", "--all"]).unwrap(), json!({ "path": "../notes", "all": true }));
+    assert_eq!(parse("ext.logs", &["controlcode.notes", "--lines", "20"]).unwrap()["id"], "controlcode.notes");
+    assert_eq!(parse("ext.run", &["notes.clear"]).unwrap(), json!({ "id": "notes.clear" }));
+}
+
+#[test]
+fn ext_se_pide_desde_la_carpeta_donde_se_escribe() {
+    let args = with_caller_cwd("ext.enable", json!({ "id": "x" }));
+    assert_eq!(args["cwd"], std::env::current_dir().unwrap().to_string_lossy().as_ref());
+    let given = with_caller_cwd("ext.list", json!({ "cwd": "/otra" }));
+    assert_eq!(given["cwd"], "/otra", "un --cwd explícito manda");
+}
+
+#[test]
+fn una_tool_de_extension_espera_lo_que_puede_tardar_su_tope() {
+    let call = read_timeout_for("ext.call", &json!({}));
+    assert!(call > Duration::from_secs(controlcode_lib::extensions::manifest::MAX_TOOL_SECS));
+    assert!(read_timeout_for("ext.restart", &json!({})) > Duration::from_secs(5), "apagar le da 5 s de gracia");
+}
