@@ -98,6 +98,13 @@ export const cancelTask = (taskId: string) => invoke<void>("run_cancel_task", { 
 export const handOffTask = (taskId: string) => invoke<Task>("run_hand_off_task", { taskId });
 
 /**
+ * Cierra una tarea que el usuario tomó: `done` = lista (arrancan las que la esperaban),
+ * si no = descartada (esas se saltean). Hasta entonces el run la espera.
+ */
+export const closeHandedOff = (taskId: string, done: boolean) =>
+  invoke<Task>("run_close_handed_off", { taskId, done });
+
+/**
  * Le pasa la tarea a otro agente y la devuelve a la cola. Mantiene su worktree y su rama, y
  * el que entra recibe lo que hizo el anterior: sigue desde ahí en vez de empezar de cero.
  * Sin `agentId`/`model`, elige la app —y el ruteo automático saltea las cuentas sin cupo.

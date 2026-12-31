@@ -40,6 +40,7 @@ export function FleetPage() {
   const approvals = useRunsStore((s) => s.approvals);
   const decideApproval = useRunsStore((s) => s.decideApproval);
   const handOffTask = useRunsStore((s) => s.handOffTask);
+  const closeHandedOff = useRunsStore((s) => s.closeHandedOff);
   const rerouteTask = useRunsStore((s) => s.rerouteTask);
   const discardWorktree = useRunsStore((s) => s.discardWorktree);
 
@@ -272,6 +273,7 @@ export function FleetPage() {
                 onOpenPane={() => openInTerminal(task)}
                 onDiscardWorktree={() => discard(task)}
                 onReroute={() => rerouteTask(task.id).catch(console.error)}
+                onCloseHandedOff={(done) => closeHandedOff(task.id, done).catch(console.error)}
               />
             ))}
 

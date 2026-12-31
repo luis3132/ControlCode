@@ -247,6 +247,7 @@ pub fn run() {
             crate::runs::run_cancel_task,
             crate::runs::run_reroute_task,
             crate::runs::run_hand_off_task,
+            crate::runs::run_close_handed_off,
             crate::runs::run_discard_worktree,
             crate::runs::run_pending_approvals,
             crate::runs::run_decide_approval,

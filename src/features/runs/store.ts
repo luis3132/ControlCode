@@ -30,6 +30,8 @@ interface RunsState {
   cancelTask: (taskId: string) => Promise<void>;
   /** Para la tarea si hace falta y devuelve la fila con lo necesario para reabrirla. */
   handOffTask: (taskId: string) => Promise<Task>;
+  /** Cierra una tarea tomada: lista (`done`) o descartada. */
+  closeHandedOff: (taskId: string, done: boolean) => Promise<Task>;
   rerouteTask: (taskId: string) => Promise<Task>;
   discardWorktree: (taskId: string) => Promise<ipc.DiscardedWorktree>;
   /** Un evento en vivo del backend. */
@@ -102,6 +104,12 @@ export const useRunsStore = create<RunsState>((set) => ({
 
   handOffTask: async (taskId) => {
     const task = await ipc.handOffTask(taskId);
+    set((s) => ({ tasks: s.tasks.map((t) => (t.id === task.id ? task : t)) }));
+    return task;
+  },
+
+  closeHandedOff: async (taskId, done) => {
+    const task = await ipc.closeHandedOff(taskId, done);
     set((s) => ({ tasks: s.tasks.map((t) => (t.id === task.id ? task : t)) }));
     return task;
   },

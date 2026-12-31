@@ -685,6 +685,23 @@ pub async fn run_hand_off_task(app: AppHandle, task_id: String) -> Result<Task, 
     store::task_by_id(&conn, &task_id)?.ok_or_else(|| "la tarea ya no existe".into())
 }
 
+/// Cierra una tarea que el usuario había tomado en una terminal: lista (`done`) o
+/// descartada. Hasta entonces las que dependen de ella esperan (ver `scheduler::decide`).
+#[tauri::command]
+pub async fn run_close_handed_off(app: AppHandle, task_id: String, done: bool) -> Result<Task, String> {
+    let db = db_of(&app)?;
+    {
+        let conn = db.lock().map_err(|e| e.to_string())?;
+        if !store::close_handed_off(&conn, &task_id, done)? {
+            return Err("esta tarea ya no está en tus manos".into());
+        }
+    }
+    // Avisa y vuelve a mirar el run: lo que esperaba a esta tarea arranca, o se saltea.
+    scheduler::on_task_finished(&app, &task_id);
+    let conn = db.lock().map_err(|e| e.to_string())?;
+    store::task_by_id(&conn, &task_id)?.ok_or_else(|| "la tarea ya no existe".into())
+}
+
 // ── Permisos ────────────────────────────────────────────────────
 
 /// Lo que el puente MCP de una tarea pregunta: ¿puede usar esta herramienta?
@@ -699,11 +716,19 @@ pub fn resolve_permission(
     input: serde_json::Value,
     timeout: Duration,
 ) -> broker::Verdict {
-    supervisor::notify_approvals(app);
+    install_approval_notifier(app);
     let verdict = broker::resolve(db, task_id, tool_name, input, timeout);
     // Y otra vez al cerrarse, para que la tarjeta deje de pedir.
     supervisor::notify_approvals(app);
     verdict
+}
+
+/// Que la consola y el teléfono se enteren de cada pedido apenas entra a la cola (no antes:
+/// ver `broker::on_queued`). Instalarlo acá, en el único camino por el que llegan los
+/// pedidos, evita depender del orden en que arranca la app.
+fn install_approval_notifier(app: &AppHandle) {
+    let app = app.clone();
+    broker::on_queued(move || supervisor::notify_approvals(&app));
 }
 
 /// Lo mismo que [`resolve_permission`], para una tab en modo HTML.
@@ -718,7 +743,7 @@ pub fn resolve_tab_permission(
     tool_use_id: Option<String>,
     timeout: Duration,
 ) -> broker::Verdict {
-    supervisor::notify_approvals(app);
+    install_approval_notifier(app);
     let verdict = broker::resolve_for_tab(db, tab_id, cwd, tool_name, input, tool_use_id, timeout);
     supervisor::notify_approvals(app);
     verdict

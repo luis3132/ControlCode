@@ -144,6 +144,16 @@ pub fn ask(
     ask_as(id, &Owner::Task(task_id.to_string()), tool_name, input, None, timeout)
 }
 
+/// Quién se entera de que un pedido entró a la cola y ya se puede mostrar. Lo instala
+/// [`on_queued`]; sin él (los tests) no avisa nadie.
+static ON_QUEUED: std::sync::OnceLock<Box<dyn Fn() + Send + Sync>> = std::sync::OnceLock::new();
+
+/// Instala el aviso de "hay un pedido nuevo esperando". Solo vale el primero: la app tiene
+/// un único lugar que avisa (`supervisor::notify_approvals`).
+pub fn on_queued(notify: impl Fn() + Send + Sync + 'static) {
+    let _ = ON_QUEUED.set(Box::new(notify));
+}
+
 /// [`ask`] para cualquier dueño.
 pub fn ask_as(
     id: &str,
@@ -178,6 +188,15 @@ pub fn ask_as(
 
     let mut q = queue();
     q.insert(id.clone(), Waiting { pending, verdict: None });
+    // Recién ahora el pedido está en la cola: avisar antes (como se hacía) mandaba a la
+    // consola y al teléfono una lista sin él, y nadie volvía a avisar hasta que alguien lo
+    // contestara — que no iba a pasar, porque no se veía. Se avisa sin el lock: quien
+    // escucha lee la cola (`pending`) y se trabaría.
+    if let Some(notify) = ON_QUEUED.get() {
+        drop(q);
+        notify();
+        q = queue();
+    }
 
     loop {
         match q.get(&id) {

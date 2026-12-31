@@ -47,6 +47,10 @@ pub fn decide(run: &Run, tasks: &[Task]) -> Decision {
         for dep in &task.depends_on {
             match by_id.get(dep.as_str()) {
                 Some(d) if d.status == status::DONE => {}
+                // La tomó el usuario en una terminal: el trabajo sigue, solo que en sus
+                // manos. Se espera a que la marque como lista (o la descarte) en vez de dar
+                // por rota la cadena — si no, tomar el control de una tarea tumbaba el run.
+                Some(d) if d.status == status::HANDED_OFF => waiting = true,
                 Some(d) if status::is_final(&d.status) => {
                     broken = Some(format!("depende de '{}', que terminó como {}", label(d), d.status));
                     break;

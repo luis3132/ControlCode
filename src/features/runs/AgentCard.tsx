@@ -60,7 +60,7 @@ const BADGE: Record<TaskStatus, string> = {
  */
 const NO_ACTIVITY: string[] = [];
 
-export function AgentCard({ task, waiting = [], approval, focused, onCancel, onOpenPane, onShowResult, onDecide, onDiscardWorktree, onReroute }: {
+export function AgentCard({ task, waiting = [], approval, focused, onCancel, onOpenPane, onShowResult, onDecide, onDiscardWorktree, onReroute, onCloseHandedOff }: {
   task: Task;
   /** Las dependencias que todavía no terminaron, por su key. */
   waiting?: string[];
@@ -73,6 +73,8 @@ export function AgentCard({ task, waiting = [], approval, focused, onCancel, onO
   onShowResult: () => void;
   onDiscardWorktree: () => void;
   onReroute: () => void;
+  /** Cerrar una tarea que el usuario tomó: lista (`true`) o descartada. */
+  onCloseHandedOff: (done: boolean) => void;
   onDecide: (allow: boolean, remember: boolean) => void;
 }) {
   // Cada tarjeta lee SU actividad: si la página leyera el mapa entero, cada línea de
@@ -220,6 +222,22 @@ export function AgentCard({ task, waiting = [], approval, focused, onCancel, onO
           <Tooltip content={t("fleet.card.rerouteHint")} placement="top">
             <Button variant="custom" onClick={onReroute} className={ACTION}>{t("fleet.card.reroute")}</Button>
           </Tooltip>
+        )}
+        {/* En manos del usuario, lo que depende de ella la espera: estos dos la cierran.
+            Sin ellos, tomar el control de una tarea dejaba el run esperando para siempre. */}
+        {task.status === "handed_off" && (
+          <>
+            <Tooltip content={t("fleet.card.markDoneHint")} placement="top">
+              <Button variant="custom" onClick={() => onCloseHandedOff(true)} className={ACTION}>
+                {t("fleet.card.markDone")}
+              </Button>
+            </Tooltip>
+            <Tooltip content={t("fleet.card.dropHandedOffHint")} placement="top">
+              <Button variant="custom" onClick={() => onCloseHandedOff(false)} className={ACTION}>
+                {t("fleet.card.dropHandedOff")}
+              </Button>
+            </Tooltip>
+          </>
         )}
         {/* Solo con la tarea terminada, nunca sola: al terminar, el resultado ESTÁ en el
             worktree, y descartarlo ahí sería borrar lo que el usuario todavía no revisó. */}

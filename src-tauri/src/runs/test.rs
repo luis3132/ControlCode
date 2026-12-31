@@ -627,6 +627,36 @@ fn un_pedido_espera_hasta_que_alguien_contesta() {
     assert!(broker::pending().is_empty());
 }
 
+/// El aviso a la consola sale cuando el pedido YA está en la cola. Antes salía un instante
+/// antes, con la lista vacía: la Flota mostraba "Te necesita 0" y la tarea esperaba un
+/// permiso que nadie podía ver. Los demás tests no lo notaban porque leen la cola en bucle,
+/// y la consola no: solo se entera por el aviso.
+#[test]
+fn el_aviso_de_un_pedido_ya_lo_trae_en_la_cola() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static VISTO: AtomicBool = AtomicBool::new(false);
+
+    let _serial = con_broker_limpio();
+    broker::on_queued(|| {
+        if broker::pending().iter().any(|p| p.id == "aviso-1") {
+            VISTO.store(true, Ordering::SeqCst);
+        }
+    });
+
+    let esperando = std::thread::spawn(|| {
+        broker::ask("aviso-1", "t1", "Bash", serde_json::json!({"command": "ls"}), Duration::from_secs(5))
+    });
+    // El aviso sale justo después de encolar, en el hilo del pedido: se le da un margen.
+    let hasta = std::time::Instant::now() + Duration::from_secs(2);
+    while !VISTO.load(Ordering::SeqCst) && std::time::Instant::now() < hasta {
+        std::thread::yield_now();
+    }
+    assert!(VISTO.load(Ordering::SeqCst), "nadie avisó con el pedido ya en la cola");
+
+    assert!(broker::decide("aviso-1", true, None));
+    assert!(esperando.join().unwrap().allow);
+}
+
 /// Si nadie contesta, NO se aprueba solo: se deniega, pero anotado como `Timeout` y no como
 /// decisión de nadie — "te dijeron que no" y "no había nadie" son cosas distintas y el
 /// agente las repite en su salida.
@@ -1829,6 +1859,39 @@ fn una_dependencia_que_fallo_saltea_a_la_que_la_esperaba() {
     assert!(decision.launch.is_empty());
     assert_eq!(decision.skip.len(), 1);
     assert!(decision.skip[0].1.contains("'a'") && decision.skip[0].1.contains("failed"), "{:?}", decision.skip);
+}
+
+/// Tomar el control de una tarea no rompe la cadena: lo que dependía de ella espera a que
+/// el usuario la marque como lista. Antes se salteaba todo y el run quedaba fallido.
+#[test]
+fn una_dependencia_en_manos_del_usuario_hace_esperar_no_saltear() {
+    let tareas = vec![nodo("a", status::HANDED_OFF, &[]), nodo("b", status::PENDING, &["a"])];
+    let decision = despachar(&run_de(2), &tareas);
+    assert!(decision.launch.is_empty(), "b espera a que a se cierre");
+    assert!(decision.skip.is_empty(), "y no se saltea: {:?}", decision.skip);
+}
+
+/// Marcarla como lista la cierra bien (arrancan las que esperaban) y descartarla la cancela.
+/// Mientras está en sus manos, el run sigue abierto.
+#[test]
+fn una_tarea_tomada_se_cierra_como_lista_o_descartada() {
+    let db = db_compartida();
+    let conn = db.lock().unwrap();
+    let run = run_en(&conn);
+    let a = tarea_de_plan(&conn, &run, "a");
+    let b = tarea_de_plan(&conn, &run, "b");
+    for id in [&a, &b] {
+        conn.execute("UPDATE tasks SET status = ?1 WHERE id = ?2", rusqlite::params![status::HANDED_OFF, id]).unwrap();
+    }
+    assert_eq!(store::refresh_run_status(&conn, &run).unwrap(), "running");
+
+    assert!(store::close_handed_off(&conn, &a, true).unwrap());
+    assert_eq!(store::task_by_id(&conn, &a).unwrap().unwrap().status, status::DONE);
+    assert!(!store::close_handed_off(&conn, &a, false).unwrap(), "ya no está en sus manos");
+
+    assert!(store::close_handed_off(&conn, &b, false).unwrap());
+    assert_eq!(store::task_by_id(&conn, &b).unwrap().unwrap().status, status::CANCELLED);
+    assert_eq!(store::refresh_run_status(&conn, &run).unwrap(), "cancelled");
 }
 
 #[test]

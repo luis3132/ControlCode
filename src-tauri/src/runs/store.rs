@@ -386,6 +386,25 @@ pub fn skip_task(conn: &Connection, task_id: &str, reason: &str) -> Result<bool,
     Ok(n > 0)
 }
 
+/// Cierra una tarea que el usuario tomó en una terminal: `done` = la terminó (las que
+/// dependen de ella arrancan), si no = la descarta (esas se saltean). Solo sobre tareas
+/// en sus manos: `false` si ya estaba en otro estado.
+pub fn close_handed_off(conn: &Connection, task_id: &str, done: bool) -> Result<bool, String> {
+    let (next, note) = if done {
+        (status::DONE, "La terminó el usuario en una terminal.")
+    } else {
+        (status::CANCELLED, "El usuario la descartó después de tomar el control.")
+    };
+    let n = conn
+        .execute(
+            "UPDATE tasks SET status = ?1, result = COALESCE(result, ?2), ended_at = ?3
+             WHERE id = ?4 AND status = ?5",
+            rusqlite::params![next, note, now_ts(), task_id, status::HANDED_OFF],
+        )
+        .map_err(|e| e.to_string())?;
+    Ok(n > 0)
+}
+
 /// Vuelve a la cola para un segundo intento, con el motivo del primero.
 pub fn requeue_for_retry(conn: &Connection, task_id: &str, error: &str) -> Result<bool, String> {
     let n = conn
@@ -451,7 +470,9 @@ pub fn refresh_run_status(conn: &Connection, run_id: &str) -> Result<String, Str
         let rows = stmt.query_map([run_id], |r| r.get(0)).map_err(|e| e.to_string())?;
         rows.filter_map(|r| r.ok()).collect()
     };
-    let next = if statuses.iter().any(|s| !status::is_final(s)) {
+    // Una tarea en manos del usuario no cierra el run: sigue trabajándose, y las que
+    // dependen de ella la esperan (ver `scheduler::decide`).
+    let next = if statuses.iter().any(|s| !status::is_final(s) || s == status::HANDED_OFF) {
         "running"
     } else if statuses.iter().all(|s| s == status::DONE) {
         "done"
