@@ -618,31 +618,3 @@ html[data-os="mac"].dark :is(.cc-scroll, .cm-scroller, .overflow-auto, .overflow
 html[data-os="mac"] iframe {
   color-scheme: normal;
 }
-
-/* La barra lateral deja ver el desenfoque de la ventana (`window_builder`, en Rust). El marco
-   queda transparente y el fondo lo ponen las partes: lo que no es barra sigue opaco. */
-html[data-os="mac"] .cc-shell {
-  background: transparent;
-}
-
-html[data-os="mac"] .cc-content {
-  background: var(--color-gray-50);
-}
-
-html[data-os="mac"].dark .cc-content {
-  background: var(--color-surface);
-}
-
-html[data-os="mac"] .cc-side {
-  background: rgba(246, 246, 246, 0.5);
-}
-
-html[data-os="mac"].dark .cc-side {
-  background: rgba(21, 21, 23, 0.55);
-}
-
-/* El panel derecho aparece sin fundido: con el marco transparente, mientras durara se vería
-   el escritorio a través de él. */
-html[data-os="mac"] aside.cc-fade:not(.cc-side) {
-  animation: none;
-}

@@ -35,7 +35,7 @@ export function SideHead({ width }: { width: number }) {
     <div
       data-tauri-drag-region
       style={{ width, position: "relative", zIndex: 30 }}
-      className={`cc-side flex items-center h-9 shrink-0 overflow-hidden
+      className={`flex items-center h-9 shrink-0 overflow-hidden
         bg-gray-100 dark:bg-surface-deep
         border-r border-gray-200 dark:border-white/7
         select-none transition-[width] duration-150

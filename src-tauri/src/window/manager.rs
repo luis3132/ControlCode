@@ -20,16 +20,9 @@ fn window_builder<'a>(
     // En macOS los botones son los del sistema, encima del encabezado de la app y centrados
     // en su alto; el hueco se lo deja `WindowLights`. Sin título: ya está en la barra de menú.
     // El nombre se ve en el menú Ventana y en Mission Control, donde la etiqueta no dice nada.
-    // El desenfoque es el de una barra lateral; lo tapa todo menos ella (ver `cc-side`).
     #[cfg(target_os = "macos")]
     let builder = builder
         .title("Control Code")
-        .effects(
-            tauri::window::EffectsBuilder::new()
-                .effect(tauri::window::Effect::Sidebar)
-                .state(tauri::window::EffectState::FollowsWindowActiveState)
-                .build(),
-        )
         .title_bar_style(tauri::TitleBarStyle::Overlay)
         .hidden_title(true)
         .traffic_light_position(tauri::LogicalPosition::new(14.0, 20.0));

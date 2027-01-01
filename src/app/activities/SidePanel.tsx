@@ -15,7 +15,7 @@ export function SidePanel({ side, ctx }: { side: Side; ctx: ActivityContext }) {
     <aside
       key={activity.id}
       style={{ width: PANEL_WIDTH[side] }}
-      className={`${side === "left" ? "cc-side" : ""} cc-fade flex flex-col shrink-0 min-h-0
+      className={`cc-fade flex flex-col shrink-0 min-h-0
         bg-gray-50 dark:bg-surface-sunken border-gray-200 dark:border-white/7
         ${side === "left" ? "border-r" : "border-l"}`}
     >
