@@ -1,5 +1,7 @@
 //! Piezas chicas que no son de ningún dominio en particular.
 
+#[cfg(target_os = "macos")]
+pub mod locale_env;
 pub mod path_env;
 mod proc;
 mod time;
