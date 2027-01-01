@@ -222,7 +222,7 @@ export function AppShell() {
   }, [tabs.length, isWorkspace, navigate]);
 
   return (
-    <div className={`cc-shell cc-clip flex flex-col h-screen min-w-0
+    <div className={`cc-clip flex flex-col h-screen min-w-0
       bg-gray-50 dark:bg-surface
       text-gray-900 dark:text-white
       ${edgeToEdge ? "" : "rounded-xl"}`}>
@@ -261,7 +261,7 @@ export function AppShell() {
         <ActivityRail side="left" ctx={activityCtx}>{leftCollapsed && <CollapsedHead />}</ActivityRail>
         <SidePanel side="left" ctx={activityCtx} />
 
-        <div className="cc-content cc-clip relative flex-1 min-w-0">
+        <div className="cc-clip relative flex-1 min-w-0">
           {/* Las terminales y las demás tabs, siempre montadas para preservar los PTYs, en
               los grupos de la pantalla dividida. */}
           <div

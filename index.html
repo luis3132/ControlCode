@@ -15,7 +15,7 @@
     const theme = localStorage.getItem('theme') || 'dark';
     localStorage.setItem('theme', theme);
     document.documentElement.classList.toggle('dark', theme === 'dark');
-    // Lo que `App.css` hace distinto en macOS (tipografía, scroll, barra translúcida).
+    // Lo que `App.css` hace distinto en macOS (tipografía, scroll).
     if (/Mac/i.test(navigator.platform)) document.documentElement.dataset.os = 'mac';
   </script>
 </head>

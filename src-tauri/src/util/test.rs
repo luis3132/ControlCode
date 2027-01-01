@@ -236,3 +236,16 @@ fn un_perfil_que_se_cuelga_no_deja_colgada_la_app() {
         std::fs::remove_dir_all(&home).ok();
     }
 }
+
+// ── `locale_env`: que `pbcopy` reciba UTF-8 ──────────────────────────────────────
+
+#[cfg(target_os = "macos")]
+#[test]
+fn el_locale_se_define_solo_si_falta() {
+    use super::locale_env::missing_ctype;
+    assert_eq!(missing_ctype(|_| None), Some("en_US.UTF-8"));
+    assert_eq!(missing_ctype(|_| Some("".into())), Some("en_US.UTF-8"));
+    for definida in ["LC_ALL", "LC_CTYPE", "LANG"] {
+        assert_eq!(missing_ctype(|var| (var == definida).then(|| "es_ES.UTF-8".into())), None, "{definida}");
+    }
+}

@@ -97,8 +97,8 @@ export function useMacApp(): void {
     if (IS_MAC) setMenu(menuLabels(i18n.getFixedT(systemLanguage()))).catch(console.error);
   }, [i18n]);
 
-  // El desenfoque y los menús nativos siguen el tema de la ventana, que sin esto es el del
-  // sistema: con la app oscura y el sistema claro, la barra lateral se vería lavada.
+  // Los menús nativos siguen el tema de la ventana, que sin esto es el del sistema: con la
+  // app oscura y el sistema claro, saldrían claros.
   useEffect(() => {
     if (IS_MAC) getCurrentWindow().setTheme(theme === "dark" ? "dark" : "light").catch(console.error);
   }, [theme]);
